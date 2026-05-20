@@ -1,38 +1,32 @@
 import polars as pl
 import os
+import matplotlib.pyplot as plt
 import numpy as np
 from utility import load_utility as lu
+from utility import save_utility as su
+from ml import preprocessing 
 
 
-savepath = os.path.expanduser("~/WORK/unsupervised/output")
-os.makedirs(savepath, exist_ok=True)
+save_directory = su.get_save_directory(__file__, "output")
 
-
-filter_expression = ((pl.col("spurious_flag_euclid") <= 0.5) & 
-                     (pl.col("det_quality_flag_euclid") == 0))
-morph = ["mumax_minus_mag_euclid"]
-extra =["object_id_euclid"]
-file_path = "/scratch/extra/ELSA/ivano.saccheo2/DR1/EDFN_teresa_parquet"
+morphology_columns = ["mumax_minus_mag_euclid"]
+extra_columns =["object_id_euclid", "SPECTYPE_desi"]
 
 
 
-lf= pl.scan_parquet(os.path.join(file_path, "*.parquet"))
-schema = lf.collect_schema()
-flux_columns = lu.get_templatefit_flux_columns(schema)
-lf, mag_names  = lu.get_magnitudes(lf, flux_columns)
-color_names = []
-for fwhm in [1,2,3,4]:
-    lf, names  = lu.get_colors(lf, lu.get_fwhm_flux_columns(schema, fwhm_values=[fwhm]))
-    color_names.extend(names)
+df, features = lu.load_data(templatefit_magnitudes = True,
+                            fwhm_magnitude_differences=True,
+                            fwhm_values=(1,2,3,4),
+                            add_errors=True,
+                            morphology_columns=morphology_columns,
+                            extra_columns=extra_columns)
+df = preprocessing.filter_low_SNR(df, ["magerr_detection_total_ebv_euclid"], snr_min = 50)
 
-photo = mag_names + color_names 
+features_to_use =  [f for  f in features if ("err_"  not in f) and 
+                    (("mag_" not in f) or (f=='mumax_minus_mag_euclid'))]
 
+df = df.select(features_to_use)
 
-
-df = lf.filter(filter_expression).select(photo + extra + morph).collect().fill_nan(None)
-print(f"Keeping {df.height} sources", flush = True)
-null_counts = df.null_count()
-df = df.select((c for c in df.columns if null_counts[c][0]<df.height))
 
 
 df_summary = (pl.concat([df.select(pl.all().mean().cast(pl.Float64)),
@@ -50,11 +44,9 @@ df_summary = (pl.concat([df.select(pl.all().mean().cast(pl.Float64)),
                                                    "quant_05", "quant_16", "quant_50", "quant_84", "quant_95",
                                                    "frac_not_nan", "N_not_nan"])
 
-
-correlation = df.drop_nulls()
-print(f"{correlation.height} sources have all features", flush=True)
-correlation = correlation.corr()
+df = preprocessing.drop_nans(df, features_to_use)
+correlation = df.corr()
 
 
-df_summary.write_csv(os.path.join(savepath, "summary_stats.csv"))
-correlation.write_csv(os.path.join(savepath, "correlation.csv"))
+df_summary.write_csv(os.path.join(save_directory, "summary_stats.csv"))
+correlation.write_csv(os.path.join(save_directory, "correlation.csv"))

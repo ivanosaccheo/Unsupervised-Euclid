@@ -1,5 +1,10 @@
 import torch
 import torch.nn as nn
+from ml import transform_fluxes
+import numpy as np
+
+from sklearn.linear_model import SGDClassifier
+from sklearn.metrics import recall_score, precision_score 
 
 
 def VAE_train_routine(dataloader, model, loss_fn, optimizer, beta = 1, 
@@ -113,7 +118,7 @@ def get_beta(epoch, Nepochs, splits = [0.33, 0.55], floor_val =0.0, ceil_val =1.
     
 
 
-def SCARF_epoch_pretraining(dataloader,
+def SCARF_epoch_pretraining_no_errors(dataloader,
                             model,
                             loss_fn,
                             optimizer = None,
@@ -151,7 +156,7 @@ def SCARF_epoch_pretraining(dataloader,
     return epoch_loss
     
 
-def SCARF_epoch_classifier(dataloader,
+def SCARF_epoch_classifier_no_errors(dataloader,
                             model,
                             loss_fn = nn.CrossEntropyLoss(),
                             optimizer = None,
@@ -235,6 +240,160 @@ class EarlyStopper:
 
 
 
+def SCARF_epoch_pretraining(dataloader,
+                            model,
+                            flux_indexes,
+                            color_pairs,
+                            scaler, 
+                            loss_fn,
+                            optimizer = None,
+                            device = "cpu",
+                            verbose = True,
+                            flux_min = 1e-8
+                            ):
+    training = optimizer is not None
+    epoch_loss = 0.0
+    num_batches = len(dataloader)
+
+    if training:
+        model.train()
+        context = torch.enable_grad()
+    else:
+        model.eval()
+        context = torch.no_grad()
+    with context:
+        for data, labels, errors in dataloader:
+
+            data = data.to(device)
+            errors = errors.to(device)
+
+            data = transform_fluxes.transform_data(data = data, 
+                                                   errors = errors,
+                                                   flux_indexes=flux_indexes,
+                                                   color_pairs = color_pairs,
+                                                   scaler = scaler, 
+                                                   sample = training,
+                                                   flux_min = flux_min)
+
+            emb_anchor, emb_positive = model.pretraining_forward(data)
+            loss = loss_fn(emb_anchor, emb_positive)
+            if training:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+            
+            epoch_loss += loss.item()
+    
+    epoch_loss = epoch_loss/num_batches
+    if verbose:
+        mode = "Train" if training else "Validation"
+        print(f"{mode}: tot_loss = {epoch_loss:>7f}", flush = True)
+    
+    return epoch_loss
+
+
+def SCARF_epoch_classifier(dataloader,
+                            model,
+                            flux_indexes,
+                            color_pairs,
+                            scaler, 
+                            loss_fn = nn.CrossEntropyLoss(),
+                            optimizer = None,
+                            device = "cpu",
+                            verbose = True,
+                            flux_min = 1e-8
+                            ):
+    training = optimizer is not None
+    epoch_loss = 0.0
+    num_batches = len(dataloader)
+
+    if training:
+        model.train()
+        context = torch.enable_grad()
+    else:
+        model.eval()
+        context = torch.no_grad()
+    with context:
+        for data, labels, errors in dataloader:
+            
+            data = data.to(device)
+            labels = labels.to(device)
+
+            if training:
+                errors = errors.to(device)
+
+            data = transform_fluxes.transform_data(data = data, 
+                                                   errors = errors,
+                                                   flux_indexes=flux_indexes,
+                                                   color_pairs = color_pairs,
+                                                   scaler = scaler, 
+                                                   sample = training,
+                                                   flux_min = flux_min)
+
+            x_hat = model.classification_forward(data)
+            loss = loss_fn(x_hat, labels)
+            
+            if training:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+            
+            epoch_loss += loss.item()
+
+    epoch_loss = epoch_loss/num_batches
+    
+    if verbose:
+        mode = "Train" if training else "Validation"
+        print(f"{mode}: tot_loss = {epoch_loss:>7f}", flush = True)
+    
+    return epoch_loss
+
+
+def SCARF_epoch_embeddings(data, 
+                           errors,
+                           model,
+                           flux_indexes,
+                           color_pairs,
+                           scaler, 
+                           device = "cpu",
+                           flux_min = 1e-8):
+   
+    data = data.to(device)
+    errors = errors.to(device)
+    model.eval()
+    data = transform_fluxes.transform_data(data = data, 
+                                        errors = errors,
+                                        flux_indexes=flux_indexes,
+                                        color_pairs = color_pairs,
+                                        scaler = scaler, 
+                                        sample = True,
+                                        flux_min = flux_min)
+    embeddings = model.get_embeddings(data)
+    return embeddings.detach().cpu().numpy()
+
+    
+def linear_classification(X_train, y_train, X_val, y_val):
+
+    y_train = np.asarray(y_train).ravel()
+    y_val = np.asarray(y_val).ravel()
+
+    clf = SGDClassifier()
+    clf.fit(X_train, y_train)
+    predictions = clf.predict(X_val).squeeze()
+    recall = recall_score(
+        y_val, predictions, average=None, zero_division=0)
+    precision = precision_score(
+        y_val, predictions, average=None, zero_division=0)
+
+    results = {}
+
+    for i, (r, p) in enumerate(zip(recall, precision)):
+        results[f"recall_class_{i}"] = r
+        results[f"precision_class_{i}"] = p
+
+    return results
+
+ 
 
             
     

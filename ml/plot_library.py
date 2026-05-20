@@ -107,7 +107,7 @@ def plot_latent_space(
     return fig
 
 def plot_training(train_loss, val_loss, filename, directory=None, **kwargs):
-    if filename is not None:
+    if directory is not None:
         filename = os.path.join(directory, filename)
 
     fig, ax = plt.subplots()
@@ -118,6 +118,26 @@ def plot_training(train_loss, val_loss, filename, directory=None, **kwargs):
     ax.legend()
     plt.savefig(filename, bbox_inches="tight")
     plt.close(fig)
+
+
+def plot_umap(embeddings, labels, filename, directory = None, **kwargs):
+    if directory is not None:
+        filename = os.path.join(directory, filename)
+    colors =["gold", "crimson", "blue"]
+    labels_names = ["Star", "Galaxy", "QSO"]
+    fig, ax = plt.subplots()
+    ax.set_xlabel("Dim_1")
+    ax.set_ylabel("Dim_1")
+    ax.scatter(embeddings[:,0], embeddings[:,1], s=1, c="k")
+    for label_idx in (0,1,2):
+        mask = labels == label_idx
+        ax.scatter(embeddings[mask,0], embeddings[mask,1], 
+                   c = colors[label_idx], label = labels_names[label_idx], 
+                   **kwargs)
+    ax.legend()
+    plt.savefig(filename, bbox_inches="tight")
+    plt.close(fig)
+    
 
 
 

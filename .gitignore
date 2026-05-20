@@ -24,6 +24,7 @@ __pycache__/
 *.parquet
 *.fits
 *.csv
+*.dat
 
 # Model artifacts
 *.pt

@@ -1,12 +1,83 @@
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, MinMaxScaler
 import numpy as np 
-import polars as pl 
-from utility import astro_utility
+import polars as pl
+import torch
+
+from utility import astro_utility as au 
+from utility import load_utility as lu
+from utility.survey_data import mag_limits
+
+class StandardScaler_torch:
+    """Standard scaler usable with both torch tensors and numpy arrays
+       Need to find a way to move always mu and std to gpu"""
+    
+    def __init__(self, eps=1e-8):
+        self.eps = eps
+        self.mu = None
+        self.std = None
+
+    def fit(self, X):
+        if isinstance(X, np.ndarray):
+            X = torch.as_tensor(X, dtype=torch.float32)
+            
+        self.mu = X.mean(dim=0, keepdim=True).detach()
+        self.std = X.std(dim=0, unbiased=False, keepdim=True).detach()
+        self.std = torch.clamp(self.std, min=self.eps)
+
+        return self
+
+    def transform(self, X):
+        if self.mu is None or self.std is None:
+            raise RuntimeError("Scaler has not been fitted yet.")
+
+        if isinstance(X, torch.Tensor):
+            mu = self.mu.to(device=X.device, dtype=X.dtype)
+            std = self.std.to(device=X.device, dtype=X.dtype)
+            return (X - mu) / std
+
+        elif isinstance(X, np.ndarray):
+            mu = self.mu.detach().cpu().numpy()
+            std = self.std.detach().cpu().numpy()
+            return (X - mu) / std
+
+        else:
+            raise TypeError(f"Unsupported type: {type(X)}")
+
+    def fit_transform(self, X):
+        self.fit(X)
+        return self.transform(X)
+
+    def inverse_transform(self, X):
+        if self.mu is None or self.std is None:
+            raise RuntimeError("Scaler has not been fitted yet.")
+
+        if isinstance(X, torch.Tensor):
+            mu = self.mu.to(device=X.device, dtype=X.dtype)
+            std = self.std.to(device=X.device, dtype=X.dtype)
+            return X * std + mu
+
+        elif isinstance(X, np.ndarray):
+            mu = self.mu.detach().cpu().numpy()
+            std = self.std.detach().cpu().numpy()
+            return X * std + mu
+
+        else:
+            raise TypeError(f"Unsupported type: {type(X)}")
+    
+    def to(self, device):
+        if self.mu is not None:
+            self.mu = self.mu.to(device)
+        if self.std is not None:
+            self.std = self.std.to(device)
+        return self
+        
+    
 
 
 _SCALERS = {"StandardScaler" : StandardScaler,
             "MinMaxScaler" : MinMaxScaler,
+            "StandardScaler_torch" : StandardScaler_torch,
             }
 
 
@@ -19,12 +90,20 @@ def drop_nans(df, columns_required):
 def fill_nans(df, columns_required):
     return df.fill_nan(None).with_columns([pl.col(c).fill_null(pl.col(c).mean()) for c in columns_required])
 
+def fill_missing_fluxes(df, columns_required, seed = None):
+    flux_columns = [col for col in columns_required if "flux_" in col]
+    flux_limits =  {name : au.mag_to_flux(mag) for (name, mag) in mag_limits.items()}
+    flux_limit_dictionary = get_column_flux_limits(flux_columns, flux_limits)
+    df = _fill_missing_with_uniform(df = df, flux_limit_dict=flux_limit_dictionary, seed = seed)
+    return df
+
 def filter_low_SNR(df, err_mag_columns, snr_min = 3):
     if snr_min <= 0:
         return df 
     factor = 2.5/np.log(10) 
     expression = [pl.col(e) <= (factor/snr_min) for e in err_mag_columns]
     return df.filter(pl.all_horizontal(expression))
+
 
 def scale_data(training_data, *args, 
                scaler = "StandardScaler",
@@ -36,6 +115,51 @@ def scale_data(training_data, *args,
     if return_scaler:
         return (scaler_obj, scaled_training, *scaled_args)
     return (scaled_training, *scaled_args)
+
+
+def get_column_flux_limits(flux_columns, flux_limits):
+    """Restituisce un dizionario in cui per ogni colonna viene dato il corrispondente flux limit"""
+    flux_dictionary = {}
+    for col in flux_columns:
+        matched = False 
+        for key in flux_limits.keys():
+            if f"flux_{key}" in col:
+                flux_dictionary[col] = flux_limits[key]
+                matched = True
+                break
+        if not matched:
+            raise KeyError(f"Could not find a flux limit match for {col}")
+    return flux_dictionary
+
+
+def _fill_missing_with_uniform(df, flux_limit_dict, seed=None):
+    rng = np.random.default_rng(seed)
+    n = df.height
+
+    expressions = []
+
+    for col, limiting_flux in flux_limit_dict.items():
+        random_values = pl.Series(
+            name=col,
+            values=rng.uniform(0, limiting_flux, size=n),
+        )
+
+        if df.schema[col].is_float():
+            missing = pl.col(col).is_null() | pl.col(col).is_nan() | (pl.col(col) <= 0)
+        else:
+            missing = pl.col(col).is_null()
+
+        expr = (
+            pl.when(missing)
+            .then(pl.lit(random_values))
+            .otherwise(pl.col(col))
+            .alias(col)
+        )
+
+        expressions.append(expr)
+
+    return df.with_columns(expressions)
+
 
 
 def split_train_test(df, 
@@ -86,6 +210,23 @@ def split_train_test(df,
     return train_df, test_df
 
 
+def split_data_errors_labels(df, features_to_use):
+    fluxes_1, fluxes_2 = lu.reconstruct_names_from_colors(features_to_use)
+    fluxes = lu.get_generic_flux_columns(df.columns)
+    fluxes_to_keep = [f for f in fluxes if (f in fluxes_1) or f in fluxes_2]
+    other_features = [f for f in features_to_use if ("fwhm_aper_euclid" not in f) and ("-" not in f)]
+    err_fluxes_to_keep = [f.replace("flux_", "fluxerr_") for f in fluxes_to_keep]
+    err_other_features = [f"err_{f}" for f in other_features]
+    for col in err_other_features:
+        if col not in df.columns:
+            df = df.with_columns(pl.lit(0.0).alias(col))
+    
+    data = df.select(fluxes_to_keep+other_features)
+    errors = df.select(err_fluxes_to_keep+err_other_features)
+    labels = df.select(["label"])
+
+    return data, errors, labels
+
 
 def clean_data(df, config, verbose = True):
     snr_min = config.get("SNR_min", None)
@@ -110,3 +251,8 @@ def clean_data(df, config, verbose = True):
             print("-----")
 
     return df
+
+
+
+
+    
