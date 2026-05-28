@@ -73,8 +73,6 @@ class StandardScaler_torch:
         return self
         
     
-
-
 _SCALERS = {"StandardScaler" : StandardScaler,
             "MinMaxScaler" : MinMaxScaler,
             "StandardScaler_torch" : StandardScaler_torch,
@@ -86,6 +84,10 @@ def replace_infs(df, columns_required):
 
 def drop_nans(df, columns_required):
     return  df.fill_nan(None).drop_nulls(subset = columns_required)
+
+def drop_nonpositives(df, columns_required):
+    flux_columns = [col for col in columns_required if "flux_" in col]
+    return df.filter(pl.all_horizontal(pl.col(flux_columns) > 0))
 
 def fill_nans(df, columns_required):
     return df.fill_nan(None).with_columns([pl.col(c).fill_null(pl.col(c).mean()) for c in columns_required])
@@ -227,6 +229,50 @@ def split_data_errors_labels(df, features_to_use):
 
     return data, errors, labels
 
+def _apply_mask(data, mask):
+    if data is None:
+        return None
+    if isinstance(data, pl.DataFrame) or isinstance(data, pl.Series):
+        return data.filter(mask)
+    elif isinstance(data, torch.Tensor):
+        mask_torch = torch.as_tensor(mask, dtype=torch.bool, device=data.device)
+        return data[mask_torch]
+    else:
+        return data[mask, ...]
+
+def get_labeled_dataset(X, labels, *args, errors = None):
+    """negative labels are not labeled"""
+    if isinstance(labels, pl.Series):
+        mask = (labels.is_finite() & (labels >= 0)).to_numpy()
+
+    elif isinstance(labels, torch.Tensor):
+        mask = (torch.isfinite(labels) & (labels >= 0)).detach().cpu().numpy()
+
+    else:
+        labels_arr = np.asarray(labels)
+        mask = np.isfinite(labels_arr) & (labels_arr >= 0)
+    
+    labeled_X = _apply_mask(X, mask)
+    labeled_labels = _apply_mask(labels, mask)
+    labeled_args = tuple(_apply_mask(arg, mask) for arg in args)
+
+    if errors is not None:
+        labeled_errors = _apply_mask(errors, mask)
+        return labeled_X, labeled_labels, labeled_errors, *labeled_args
+
+    return labeled_X, labeled_labels, *labeled_args
+
+
+
+def print_info(df):
+    Nstars = df.filter(pl.col("label") == 0).height
+    Ngal = df.filter(pl.col("label") == 1).height
+    Nqso = df.filter(pl.col("label") == 2).height
+    print(f"N sources matched with DESI: {Nstars + Ngal + Nqso}", flush = True)
+    print(f"N Stars: {Nstars}", flush = True)
+    print(f"N Galaxies: {Ngal}", flush = True)
+    print(f"N QSOs: {Nqso}", flush = True)
+
 
 def clean_data(df, config, verbose = True):
     snr_min = config.get("SNR_min", None)
@@ -254,5 +300,3 @@ def clean_data(df, config, verbose = True):
 
 
 
-
-    

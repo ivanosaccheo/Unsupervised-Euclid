@@ -237,6 +237,12 @@ class EarlyStopper:
                 return True
 
             return False
+    
+    def check_best_loss(self, val_loss):
+        if self.min_val_loss == float("inf"):
+            return True
+        return val_loss < self.min_val_loss
+
 
 
 
@@ -301,7 +307,7 @@ def SCARF_epoch_classifier(dataloader,
                             optimizer = None,
                             device = "cpu",
                             verbose = True,
-                            flux_min = 1e-8
+                            flux_min = 1e-8,
                             ):
     training = optimizer is not None
     epoch_loss = 0.0
@@ -344,6 +350,7 @@ def SCARF_epoch_classifier(dataloader,
     
     if verbose:
         mode = "Train" if training else "Validation"
+        
         print(f"{mode}: tot_loss = {epoch_loss:>7f}", flush = True)
     
     return epoch_loss
@@ -394,6 +401,8 @@ def linear_classification(X_train, y_train, X_val, y_val):
     return results
 
  
-
-            
+def print_results(epoch, loss, mode = "Validation"):
+    message = f"Epoch: {epoch}, {mode} loss: {loss}"
+    print(message, flush = True)
+  
     

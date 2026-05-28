@@ -2,6 +2,7 @@ import numpy as np
 import polars as pl
 import torch 
 
+from utility import load_utility as lu
 
 
 def compute_colors(fluxes_array, pairs):
@@ -28,12 +29,21 @@ def compute_colors(fluxes_array, pairs):
     return -2.5 * log10(ratio)
 
 
-def sample_from_errors(fluxes_array, flux_errors_array, flux_min = 1e-8):
+def sample_from_errors(fluxes_array, flux_errors_array, 
+                       sample_seed = None,
+                       flux_min = 1e-8,):
     if isinstance(fluxes_array, torch.Tensor):
-        sampled_fluxes = torch.normal(mean = fluxes_array, std = flux_errors_array)
+        generator = None
+        if sample_seed is not None:
+            generator = torch.Generator(device=fluxes_array.device)
+            generator.manual_seed(sample_seed)
+
+        sampled_fluxes = torch.normal(mean = fluxes_array, std = flux_errors_array, generator=generator)
         sampled_fluxes = torch.clamp(sampled_fluxes, min = flux_min)
+    
     elif isinstance(fluxes_array, np.ndarray):
-        sampled_fluxes = np.random.normal(loc = fluxes_array, scale = flux_errors_array)
+        rng = np.random.default_rng(sample_seed)
+        sampled_fluxes = rng.normal(loc = fluxes_array, scale = flux_errors_array)
         sampled_fluxes = np.clip(sampled_fluxes, a_min = flux_min)
     else:
         raise TypeError("fluxes_array must be either a numpy.ndarray or a torch.Tensor")
@@ -61,11 +71,13 @@ def transform_data(data : torch.Tensor,
                    color_pairs : list,
                    scaler = None,
                    sample = True,
-                   flux_min : float = 1e-8
+                   flux_min : float = 1e-8,
+                   sample_seed = None,
                    ):
     if sample:
         data = sample_from_errors(data, errors,
-                              flux_min=flux_min)
+                              flux_min=flux_min,
+                              sample_seed = sample_seed)
         
     data = replace_fluxes_with_colors(data, flux_indexes, color_pairs)
     
@@ -73,3 +85,22 @@ def transform_data(data : torch.Tensor,
         data = scaler.transform(data)
     return data
     
+
+def get_colors_pipeline(features_to_use, data, validation_data = None):
+    """Utility function which given the names of the features return the colors, the flux_indexes and 
+    the color pairs. 
+    data must be a polars Dataframe"""
+    flux_1, flux_2 = lu.reconstruct_names_from_colors(features_to_use)
+    color_pairs = lu.get_color_pairs_indexes(data, flux_1, flux_2)
+    flux_indexes = lu.get_flux_indexes(data, lu.get_generic_flux_columns(data.columns))
+    colors = replace_fluxes_with_colors(data.to_numpy(), 
+                                        flux_indexes=flux_indexes,
+                                        color_pairs = color_pairs)
+    if validation_data is not None:
+        validation_colors = replace_fluxes_with_colors(validation_data.to_numpy(), 
+                                                          flux_indexes=flux_indexes,
+                                                            color_pairs = color_pairs)
+        return colors, validation_colors, flux_indexes, color_pairs
+    
+    return colors, flux_indexes, color_pairs
+           
