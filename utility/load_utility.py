@@ -13,6 +13,34 @@ BAND_ORDER = [
     "W1", "W2", "W3", "W4" ]
 
 
+def _get_basic_filter_expressions():
+    filter_expressions =((pl.col("spurious_flag_euclid") <= 0.5) & 
+                        (pl.col("det_quality_flag_euclid") == 0) &
+                        (pl.col("vis_det_euclid") == 1) &
+                        (pl.col("flag_h_euclid") <=0) &
+                        (pl.col("flag_j_euclid") <=0) &
+                        (pl.col("flag_y_euclid") <=0) &
+                        (pl.col("flag_vis_euclid") <=0) &
+                        (pl.col("flag_nir_stack_euclid") <=0) &
+                        (pl.col("flag_i_ext_panstarrs_euclid") <=0) &
+                        (pl.col("flag_i_ext_decam_euclid") <=0) &
+                        (pl.col("flag_z_ext_hsc_euclid") <=0) &
+                        (pl.col("flag_z_ext_decam_euclid") <=0) &
+                        (pl.col("flag_g_ext_hsc_euclid") <=0) &
+                        (pl.col("flag_g_ext_decam_euclid") <=0) &
+                        (pl.col("flag_u_ext_megacam_euclid") <=0) &
+                        (pl.col("flag_r_ext_megacam_euclid") <=0)&
+                        (pl.col("flag_r_ext_decam_euclid")<=0)
+                        ) 
+    return filter_expressions
+
+def _get_old_filter_expressions():
+    filter_expressions =((pl.col("spurious_flag_euclid") <= 0.5) & 
+                        (pl.col("det_quality_flag_euclid") == 0) &
+                        (pl.col("vis_det_euclid") == 1)) 
+    return filter_expressions
+
+
 def _get_magnitudes_expression(flux_columns, prefix = "mag"):
     magnitude_names = get_magnitudes_names(flux_columns, prefix = prefix)
     expression = [(-2.5 * pl.col(f).log10() + 23.9).alias(m) 
@@ -21,14 +49,18 @@ def _get_magnitudes_expression(flux_columns, prefix = "mag"):
 
 def _get_errors_magnitudes_expression(flux_columns, error_columns, prefix = "magerr"):
     error_names = get_magnitudes_names(flux_columns, prefix = prefix)
-    expression = [((2.5/np.log(10)) * pl.col(err) / pl.col(f)).alias(m) 
+    expression = [(((2.5/np.log(10)) * pl.col(err) / pl.col(f)).abs()).alias(m) 
                   for (f, err, m) in zip(flux_columns, error_columns, error_names)]
     return expression, error_names
 
 
 def _get_color_expression(pairs, color_names):
-    expressions = [(-2.5 * (pl.col(f1) / pl.col(f2)).log10()).alias(name)
-                   for (f1, f2), name in zip(pairs, color_names)]
+    expressions = [
+    (pl.when((pl.col(f1) > 0) & (pl.col(f2) > 0))
+       .then(-2.5 * (pl.col(f1) / pl.col(f2)).log10())
+       .otherwise(None)
+       .alias(name))
+    for (f1, f2), name in zip(pairs, color_names)]
     return expressions
 
 
@@ -315,6 +347,13 @@ def reconstruct_names_from_colors(color_names):
             fluxes_2.append("flux_" + parts[1])
     return fluxes_1, fluxes_2
 
+def get_color_names_from_features(features_list):
+    """Data una lista di features con lo schema dei nomi di ranked features, 
+       restituisce la lista di quelle che sono colori"""
+    colors_features = [name for name in features_list if ("fwhm_aper_euclid" in name) and ("-" in name)]
+    return colors_features
+    
+
 def get_flux_indexes(df, fluxes):
     return [df.get_column_index(f) for f in fluxes]
 
@@ -344,12 +383,16 @@ def read_ranked_features(kind = "multilabel",
                         Nmax = 40,
                         max_correlation = 1,
                         replace_diff_names = True,
+                        keep_diff_features = True,
                   directory = "exploration/output"):
     filename = f"ranked_features_{kind}.dat"
     features = pl.read_csv(os.path.join(directory, filename), separator=" ")
     features = features.filter(pl.col("max_abs_correlation")<=max_correlation)
     features = features[:Nmax]
     features = features["Name"].to_list()
+    if not keep_diff_features:
+       features = [f for f in features if not f.startswith("diff_")]
+       return features
     if replace_diff_names:
         features = [_replace_diff_name(name) for name in features]
     return features
@@ -365,11 +408,7 @@ def load_data(
     fwhm_values = (1,2,3,4),
     fwhm_magnitude_differences = True,
     add_errors = True,
-    filter_expressions = (
-                        (pl.col("spurious_flag_euclid") <= 0.5) & 
-                        (pl.col("det_quality_flag_euclid") == 0) &
-                        (pl.col("vis_det_euclid") == 1)
-                        ),
+    filter_expressions = _get_basic_filter_expressions(),
     extra_columns = ("object_id_euclid",),
     morphology_columns = ("mumax_minus_mag_euclid",),
     apply_ebv_correction = True,
@@ -458,11 +497,7 @@ def load_flux_data(
     fwhm_fluxes = True,
     fwhm_values = (1,2,3,4),
     add_errors = True,
-    filter_expressions = (
-                        (pl.col("spurious_flag_euclid") <= 0.5) & 
-                        (pl.col("det_quality_flag_euclid") == 0) &
-                        (pl.col("vis_det_euclid") == 1)
-                        ),
+    filter_expressions = _get_basic_filter_expressions(),
     extra_columns = ("object_id_euclid",),
     morphology_columns = ("mumax_minus_mag_euclid",),
     detection_mag = True,
@@ -485,7 +520,7 @@ def load_flux_data(
         flux_col = "flux_detection_total_ebv_euclid"
         err_col = "fluxerr_detection_total_ebv_euclid"
         expressions = ((-2.5 * pl.col(flux_col).log10() + 23.9).alias("mag_detection"),
-                       ((2.5/np.log(10)) * pl.col(err_col) / pl.col(flux_col)).alias("magerr_detection"))
+                       (((2.5/np.log(10)) * pl.col(err_col) / pl.col(flux_col)).abs()).alias("magerr_detection"))
         lf = lf.with_columns(expressions)
         extra_columns.extend(["mag_detection", "magerr_detection"])
 

@@ -84,9 +84,11 @@ def transform_data(data : torch.Tensor,
     if scaler is not None:
         data = scaler.transform(data)
     return data
+
+
     
 
-def get_colors_pipeline(features_to_use, data, validation_data = None):
+def get_colors_pipeline(features_to_use, data, validation_data = None, as_polars = False):
     """Utility function which given the names of the features return the colors, the flux_indexes and 
     the color pairs. 
     data must be a polars Dataframe"""
@@ -96,11 +98,33 @@ def get_colors_pipeline(features_to_use, data, validation_data = None):
     colors = replace_fluxes_with_colors(data.to_numpy(), 
                                         flux_indexes=flux_indexes,
                                         color_pairs = color_pairs)
+    
+    if as_polars:
+        flux_indexes = set(flux_indexes)
+        kept_feature_names = [col for i, col in enumerate(data.columns) if i not in flux_indexes]
+        color_feature_names =lu.get_color_names_from_features(features_to_use)
+        columns = kept_feature_names + color_feature_names
+        if colors.shape[1] != len(columns):
+            raise ValueError(
+                "Mismatch between transformed data and recovered column names: "
+                f"colors has {colors.shape[1]} columns, but got "
+                f"{len(columns)} column names."
+            )
+
+        colors = pl.DataFrame(colors, schema=columns)
+
+
     if validation_data is not None:
         validation_colors = replace_fluxes_with_colors(validation_data.to_numpy(), 
                                                           flux_indexes=flux_indexes,
                                                             color_pairs = color_pairs)
+        if as_polars:
+            validation_colors = pl.DataFrame(validation_colors, schema = columns)
+
         return colors, validation_colors, flux_indexes, color_pairs
     
+
+    
     return colors, flux_indexes, color_pairs
+
            

@@ -1,5 +1,5 @@
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler, MinMaxScaler
+from sklearn.preprocessing import StandardScaler, MinMaxScaler, RobustScaler
 import numpy as np 
 import polars as pl
 import torch
@@ -71,13 +71,77 @@ class StandardScaler_torch:
         if self.std is not None:
             self.std = self.std.to(device)
         return self
-        
+
+
+class RobustScaler_torch:
+
+    def __init__(self, eps = 1e-8, quantile_range = (0.25, 0.75)):
+        self.eps = eps
+        self.quantile_range = torch.as_tensor(quantile_range, dtype = torch.float32)
+        self.IQR = None
+        self.median = None
+    
+    def fit(self, X):
+        if isinstance(X, np.ndarray):
+            X = torch.as_tensor(X, dtype=torch.float32)
+        quantiles = torch.quantile(X, self.quantile_range, dim = 0)
+        self.IQR = (quantiles[1] - quantiles[0]).detach()
+        self.median = torch.median(X, dim = 0).values.detach()
+        return self
+    
+    def transform(self, X):
+        if self.IQR is None or self.median is None:
+            raise RuntimeError("Scaler has not been fitted yet.")
+
+        if isinstance(X, torch.Tensor):
+            median = self.median.to(device=X.device, dtype=X.dtype)
+            IQR = self.IQR.to(device=X.device, dtype=X.dtype)
+            return (X - median) / IQR
+
+        elif isinstance(X, np.ndarray):
+            median = self.median.detach().cpu().numpy()
+            IQR= self.IQR.detach().cpu().numpy()
+            return (X - median) / IQR
+        else:
+            raise TypeError(f"Unsupported type: {type(X)}")
+
+    def fit_transform(self, X):
+        self.fit(X)
+        return self.transform(X)
+    
+
+    def inverse_transform(self, X):
+        if self.median is None or self.IQR is None:
+            raise RuntimeError("Scaler has not been fitted yet.")
+
+        if isinstance(X, torch.Tensor):
+            median = self.median.to(device=X.device, dtype=X.dtype)
+            IQR = self.IQR.to(device=X.device, dtype=X.dtype)
+            return X * IQR + median
+
+        elif isinstance(X, np.ndarray):
+            median = self.median.detach().cpu().numpy()
+            IQR = self.IQR.detach().cpu().numpy()
+            return X * median  + IQR
+
+        else:
+            raise TypeError(f"Unsupported type: {type(X)}")
+    
+    def to(self, device):
+        if self.median is not None:
+            self.median = self.median.to(device)
+        if self.IQR is not None:
+            self.IQR = self.IQR.to(device)
+        return self
+    
+   
     
 _SCALERS = {"StandardScaler" : StandardScaler,
             "MinMaxScaler" : MinMaxScaler,
+            "RobustScaler" : RobustScaler,
             "StandardScaler_torch" : StandardScaler_torch,
+            "RobustScaler_torch" : RobustScaler_torch
             }
-
 
 def replace_infs(df, columns_required):
     return df.with_columns([pl.when(pl.col(c).is_finite()).then(pl.col(c)).otherwise(float("nan")) for c in columns_required])
@@ -96,7 +160,9 @@ def fill_missing_fluxes(df, columns_required, seed = None):
     flux_columns = [col for col in columns_required if "flux_" in col]
     flux_limits =  {name : au.mag_to_flux(mag) for (name, mag) in mag_limits.items()}
     flux_limit_dictionary = get_column_flux_limits(flux_columns, flux_limits)
-    df = _fill_missing_with_uniform(df = df, flux_limit_dict=flux_limit_dictionary, seed = seed)
+
+    df = _fill_missing_with_uniform(df = df, flux_limit_dict = flux_limit_dictionary, 
+                                    seed = seed)
     return df
 
 def filter_low_SNR(df, err_mag_columns, snr_min = 3):
@@ -145,22 +211,36 @@ def _fill_missing_with_uniform(df, flux_limit_dict, seed=None):
             name=col,
             values=rng.uniform(0, limiting_flux, size=n),
         )
-
-        if df.schema[col].is_float():
-            missing = pl.col(col).is_null() | pl.col(col).is_nan() | (pl.col(col) <= 0)
-        else:
-            missing = pl.col(col).is_null()
+        
+        missing = _get_missing_value_expression(df, col)
 
         expr = (
             pl.when(missing)
-            .then(pl.lit(random_values))
+            .then(random_values)
             .otherwise(pl.col(col))
             .alias(col)
         )
-
         expressions.append(expr)
 
     return df.with_columns(expressions)
+
+
+def get_to_fill_masks(df, columns):
+    """Restituisce una serie di colonne in cui sono True i flussi > 0"""
+    masks = [_get_missing_value_expression(df, col)
+             for col in columns]
+    return masks
+
+def _get_missing_value_expression(df, col):
+        if df.schema[col].is_float():
+            missing = (pl.col(col).is_null() | 
+                       pl.col(col).is_nan() | 
+                       (pl.col(col) <= 0))
+        else:
+            missing = pl.col(col).is_null()
+        
+        return missing
+
 
 
 
@@ -212,7 +292,7 @@ def split_train_test(df,
     return train_df, test_df
 
 
-def split_data_errors_labels(df, features_to_use):
+def split_data_errors_labels(df, features_to_use, extra = None):
     fluxes_1, fluxes_2 = lu.reconstruct_names_from_colors(features_to_use)
     fluxes = lu.get_generic_flux_columns(df.columns)
     fluxes_to_keep = [f for f in fluxes if (f in fluxes_1) or f in fluxes_2]
@@ -226,6 +306,10 @@ def split_data_errors_labels(df, features_to_use):
     data = df.select(fluxes_to_keep+other_features)
     errors = df.select(err_fluxes_to_keep+err_other_features)
     labels = df.select(["label"])
+
+    if extra is not None:
+        extra_df = df.select(extra)
+        return data, errors, labels, extra_df
 
     return data, errors, labels
 
@@ -263,11 +347,11 @@ def get_labeled_dataset(X, labels, *args, errors = None):
     return labeled_X, labeled_labels, *labeled_args
 
 
-
 def print_info(df):
     Nstars = df.filter(pl.col("label") == 0).height
     Ngal = df.filter(pl.col("label") == 1).height
     Nqso = df.filter(pl.col("label") == 2).height
+    print(f"N sources: {df.height}", flush = True)
     print(f"N sources matched with DESI: {Nstars + Ngal + Nqso}", flush = True)
     print(f"N Stars: {Nstars}", flush = True)
     print(f"N Galaxies: {Ngal}", flush = True)
@@ -297,6 +381,43 @@ def clean_data(df, config, verbose = True):
             print("-----")
 
     return df
+
+
+
+def data_pipeline(df, features, config, 
+                  extra = None,
+                  verbose = True):
+    
+    """Restituisce solo colori e labels e extra, eventualmente, prima per training, poi validation"""
+    from ml import transform_fluxes
+    features_to_use = config["features_to_use"]
+    df = filter_low_SNR(df, ["magerr_detection"], config["SNR_min"])
+    df = fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
+    df = fill_nans(df, features) 
+    df = df.with_columns(lu._get_label_column_expr("multilabel"))
+    if verbose:
+        print_info(df)
+    train_df, validation_df = split_train_test(df, 
+                                            test_size = config["TEST_SIZE"],
+                                            force_label=config["FORCE_LABEL"],
+                                            split_seed = config["SPLIT_SEED"])
+    train_split = split_data_errors_labels(train_df, features_to_use, extra=extra)
+    validation_split = split_data_errors_labels(validation_df, features_to_use, extra=extra)
+
+    
+    train_colors, validation_colors, _, _ = transform_fluxes.get_colors_pipeline(features_to_use=features_to_use,
+                                                                        data = train_split[0],
+                                                                        validation_data=validation_split[0])
+    train_colors, validation_colors = scale_data(torch.tensor(train_colors, dtype =torch.float32), 
+                                                torch.tensor(validation_colors, dtype =torch.float32),
+                                                scaler = config["SCALER"],
+                                                return_scaler=False)
+    return (train_colors, *train_split[1:]), (validation_colors, *validation_split[1:])
+
+
+
+
+
 
 
 

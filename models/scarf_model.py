@@ -19,8 +19,8 @@ from ml import datasets
 Nfeat = 180
 _debug = False
 filename = "SCARF"
-features_to_use = lu.read_ranked_features(kind = "multilabel", Nmax=Nfeat, max_correlation=1.1)
-
+features_to_use = lu.read_ranked_features(kind = "multilabel", Nmax=Nfeat, max_correlation=1.1,
+                        keep_diff_features=False)
 
 config = {
     "SNR_min" : 50,
@@ -30,6 +30,7 @@ config = {
     "SPLIT_SEED" : 26052013,
     "FORCE_LABEL" : False, 
     "TEST_SIZE" : 0.3,
+    "SCALER" : "RobustScaler_torch",
     "NEPOCHS" : 1000,
     "BATCH_SIZE" : 1024,
     "input_dim" : len(features_to_use),
@@ -41,7 +42,7 @@ config = {
     "class_head_hidden_dims" : [16],
     "batch_norm" : True,
     "dropout" : 0.04,
-    "input_dropout" : 0.04,
+    "input_dropout" : 0.00,
     "corruption_rate" :  0.3,
     "loss_temperature" :  0.1,
     "error_sampling" : False,
@@ -75,21 +76,22 @@ df = df.with_columns(lu._get_label_column_expr("multilabel"))
 preprocessing.print_info(df)
 
 train_df, validation_df = preprocessing.split_train_test(df, 
+                                                        test_size=config["TEST_SIZE"],
                                                         force_label=config["FORCE_LABEL"],
                                                         split_seed = config["SPLIT_SEED"])
 
 train_data, train_errors, train_labels = preprocessing.split_data_errors_labels(train_df, features_to_use)
-validation_data, validation_errors, validation_labels = preprocessing.split_data_errors_labels(validation_df, features_to_use)
+validation_data, validation_errors, validation_labels, extra = preprocessing.split_data_errors_labels(validation_df, features_to_use,
+                                                                                                      extra = ["object_id_euclid", "label"])
 
 
 train_colors, validation_colors, flux_indexes, color_pairs = transform_fluxes.get_colors_pipeline(features_to_use=features_to_use,
                                                                     data = train_data,
                                                                     validation_data=validation_data)
-print(len(color_pairs), flush = True)
 
 scaler, train_colors, validation_colors = preprocessing.scale_data(torch.tensor(train_colors, dtype =torch.float32), 
                                                                    torch.tensor(validation_colors, dtype =torch.float32),
-                                                                   scaler = "StandardScaler_torch",
+                                                                   scaler = config["SCALER"],
                                                                    return_scaler=True)
 min_values = train_colors.min(dim=0).values
 max_values = train_colors.max(dim=0).values
@@ -133,14 +135,13 @@ model = models_library.SCARF(
               batch_norm = config["batch_norm"]).to(device)
 
 
-optimizer = torch.optim.Adam(model.parameters(), lr = config["LEARNING_RATE"], weight_decay=1e-5)
+optimizer = torch.optim.AdamW(model.parameters(), lr = config["LEARNING_RATE"], weight_decay=1e-5)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max = config["NEPOCHS"], eta_min= config["LEARNING_RATE"]*0.01)
 ntxent_loss = NTXent(temperature = config["loss_temperature"])
-earlystopper = training.EarlyStopper(patience = 100)
+earlystopper = training.EarlyStopper(patience = 200)
 
 history =[]
 for epoch in range(config["NEPOCHS"]):
-
 
     if config["error_sampling"]:
         train_loss = training.SCARF_epoch_pretraining(
@@ -201,7 +202,7 @@ for epoch in range(config["NEPOCHS"]):
         model.eval()
         validation_embeddings = model.get_embeddings(validation_colors.to(device)).detach().cpu().numpy()
         validation_embeddings = pl.DataFrame(validation_embeddings)
-        validation_embeddings = validation_embeddings.with_columns(validation_labels)
+        validation_embeddings = validation_embeddings.with_columns(extra)
 
         if not _debug:
             validation_embeddings.write_parquet(os.path.join(save_directory_embeddings, f"{int(epoch)}.parquet")) 
@@ -261,7 +262,7 @@ validation_dataloader = DataLoader(validation_dataset, batch_size = config["BATC
 
 model.freeze_encoder(unfreeze_last_n=1)
 
-optimizer = torch.optim.Adam(filter(lambda p: p.requires_grad, model.parameters()),
+optimizer = torch.optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()),
                            lr = config["LEARNING_RATE"]/10, weight_decay=1e-5)
 
 

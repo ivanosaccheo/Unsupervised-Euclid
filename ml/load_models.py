@@ -41,6 +41,15 @@ def load_model(config,
               input_dropout = config["input_dropout"],
               batch_norm = config["batch_norm"])
     
+    elif model_type == "AE":
+        model = models_library.AE(
+                  input_dim = config["input_dim"],
+                  latent_dim=config["latent_dim"],
+                  hidden_dims=config["hidden_dims"],
+                  dropout = config["dropout"],
+                  input_dropout = config["input_dropout"],
+                  batch_norm = config["batch_norm"]).to(device)
+
     model = model.to(device)
     if load_params:
         state_dict = torch.load(os.path.join(save_directory,model_filename + ".pt"), map_location=device)

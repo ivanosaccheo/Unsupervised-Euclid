@@ -8,13 +8,16 @@ class BaseDense(nn.Module):
     def __init__(self, 
                 input_dim, 
                 output_dim, 
-                hidden_dims, 
+                hidden_dims = None,
                 activation_func = nn.LeakyReLU,
                 dropout = 0.0,
                 input_dropout = 0.0,
                 batch_norm = False
                 ):
         super().__init__()
+        
+        if hidden_dims is None:
+            hidden_dims = []
         layers = []
 
         if input_dropout > 0:
@@ -28,7 +31,8 @@ class BaseDense(nn.Module):
             layers.append(activation_func())
             if dropout > 0:
                layers.append(nn.Dropout(p = dropout))
-        layers.append(nn.Linear(hidden_dims[-1], output_dim))
+        last_dim = hidden_dims[-1] if hidden_dims else input_dim
+        layers.append(nn.Linear(last_dim, output_dim))
         self.model = nn.Sequential(*layers)
 
     def forward(self, x):
@@ -78,6 +82,44 @@ class VAE(nn.Module):
        z = self.reparametrization_trick(mu, log_var)
        x_hat = self.decoder(z)
        return x_hat, mu, log_var
+    
+
+class AE(nn.Module):
+
+    def __init__(self,
+                 input_dim, 
+                 latent_dim, 
+                 hidden_dims, 
+                 dropout : float = 0.0,
+                 input_dropout : float = 0.0,
+                 batch_norm = True,
+                 activation_func = nn.LeakyReLU):
+        
+        super().__init__()
+        
+        self.encoder = BaseDense(input_dim, 
+                                 latent_dim,
+                                 hidden_dims=hidden_dims,
+                                 activation_func=activation_func,
+                                 dropout=dropout,
+                                 batch_norm=batch_norm,
+                                 input_dropout=input_dropout)
+        self.decoder = BaseDense(latent_dim,
+                                 input_dim, 
+                                 hidden_dims=hidden_dims[::-1],
+                                 dropout=dropout,
+                                 batch_norm=batch_norm,
+                                 )
+    def forward(self, x):
+        z = self.encoder(x)
+        xhat = self.decoder(z)
+        return xhat
+    
+    @torch.inference_mode()
+    def get_embeddings(self, x):
+        encoded = self.encoder(x)
+        return encoded
+
     
 
 class SCARF(nn.Module):
@@ -191,13 +233,110 @@ class SCARF(nn.Module):
     
 
 
+class DropConnect(nn.Linear):
 
+    def __init__(self, in_features, out_features, 
+                 p = 0.0, bias = True):
+        super().__init__(in_features = in_features, out_features = out_features, bias = bias)
+        self.p = p
+
+    def forward(self, x):
+        if self.training and self.p >0:
+            weight = nn.functional.dropout(self.weight, p = self.p, training=True)
+        else:
+            weight = self.weight
+        
+        xhat = nn.functional.linear(x, weight = weight, bias = self.bias)
+        return xhat
+
+class DropConnectDense(nn.Module):
+    
+    def __init__(self, 
+                input_dim, 
+                output_dim, 
+                hidden_dims = None,
+                activation_func = nn.LeakyReLU,
+                dropconnect = 0.0,
+                batch_norm = False,
+                bias = True,
+                ):
+        super().__init__()
+        
+        if hidden_dims is None:
+            hidden_dims = []
+        layers = []
+
+        dims = [input_dim] + hidden_dims
+        for in_dim, out_dim in zip(dims[:-1], dims[1:]):
+            layers.append(DropConnect(in_dim, out_dim, p = dropconnect, bias = bias))
+            if batch_norm:
+                layers.append(nn.BatchNorm1d(out_dim))
+            layers.append(activation_func())
+        last_dim = hidden_dims[-1] if hidden_dims else input_dim
+        layers.append(DropConnect(last_dim, output_dim, p = dropconnect, bias = bias))
+        self.model = nn.Sequential(*layers)
+
+    def forward(self, x):
+        x_hat = self.model(x)
+        return x_hat
+
+
+class STAB(nn.Module):
+    
+    def __init__(self, 
+                 input_dim : int, 
+                 encoder_output_dim : int,
+                 encoder_hidden_dims : list,
+                 predictor_hidden_dims : list,
+                 dropconnect : float = 0.1,
+                 batch_norm = True,
+                 activation_func = nn.LeakyReLU,
+                 bias = True,
+                ):
+        
+        super().__init__()
+
+        self.encoder = DropConnectDense(input_dim =  input_dim,
+                                        output_dim = encoder_output_dim,
+                                        hidden_dims = encoder_hidden_dims,
+                                        activation_func = activation_func,
+                                        dropconnect = dropconnect,
+                                        batch_norm = batch_norm,
+                                        bias = bias)
+        
+        self.predictor = BaseDense(input_dim=encoder_output_dim,
+                                   output_dim=encoder_output_dim,
+                                   hidden_dims=predictor_hidden_dims,
+                                   activation_func=activation_func,
+                                   batch_norm=batch_norm)
+        
+    def forward(self, x):
+        z1 = self.encoder(x)
+        z2 = self.encoder(x)
+        y1 = self.predictor(z1)
+        y2 = self.predictor(z2)
+        return z1, z2, y1, y2
+    
+    
+    @torch.inference_mode()
+    def get_embeddings(self, x, normalize = False):
+        was_training = self.training
+        self.eval()
+        encoded = self.encoder(x)
+        if normalize:
+            encoded = nn.functional.normalize(encoded, dim=1)
+        if was_training:
+           self.train()
+        return encoded
+    
+
+    
         
 
 
 
 
-                 
+
                  
                  
                  

@@ -378,6 +378,88 @@ def SCARF_epoch_embeddings(data,
     embeddings = model.get_embeddings(data)
     return embeddings.detach().cpu().numpy()
 
+
+
+
+def AE_epoch_no_errors(dataloader,
+                       model,
+                       loss_fn,
+                       optimizer = None,
+                       device = "cpu",
+                       verbose = True,
+                       ):
+    training = optimizer is not None
+    epoch_loss = 0.0
+    num_batches = len(dataloader)
+
+    if training:
+        model.train()
+        context = torch.enable_grad()
+    else:
+        model.eval()
+        context = torch.no_grad()
+    with context:
+        for data, _ in dataloader:
+            data = data.to(device)
+            reconstruction = model(data)
+            loss = loss_fn(reconstruction, data)
+            if training:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+            epoch_loss += loss.item()
+    
+    
+    epoch_loss = epoch_loss/num_batches
+    if verbose:
+        mode = "Train" if training else "Validation"
+        print(f"{mode}: tot_loss = {epoch_loss:>7f}", flush = True)
+    
+    return epoch_loss
+
+
+def STAB_epoch_no_errors(dataloader,
+                         model,
+                         optimizer = None,
+                         device = "cpu",
+                         verbose = True):
+   
+    training = optimizer is not None
+    epoch_loss = 0.0
+    num_batches = len(dataloader)
+
+    if training:
+        model.train()
+        context = torch.enable_grad()
+    else:
+        model.eval()
+        context = torch.no_grad()
+    with context:
+        for data, _ in dataloader:
+            data = data.to(device)
+            z1, z2, y1, y2 = model.forward(data)
+            loss = stab_loss(z1, z2, y1, y2)
+            if training:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+            
+            epoch_loss += loss.item()
+
+    epoch_loss = epoch_loss/num_batches
+    
+    if verbose:
+        mode = "Train" if training else "Validation"
+        print(f"{mode}: tot_loss = {epoch_loss:>7f}", flush = True)
+    
+    return epoch_loss
+
+
+def stab_loss(z1, z2, y1, y2):
+    loss1 = nn.functional.cosine_similarity(y1, z2.detach(), dim = 1).mean()
+    loss2 = nn.functional.cosine_similarity(y2, z1.detach(), dim = 1).mean()
+    return -0.5 * (loss1 + loss2)
+
     
 def linear_classification(X_train, y_train, X_val, y_val):
 
@@ -405,4 +487,3 @@ def print_results(epoch, loss, mode = "Validation"):
     message = f"Epoch: {epoch}, {mode} loss: {loss}"
     print(message, flush = True)
   
-    

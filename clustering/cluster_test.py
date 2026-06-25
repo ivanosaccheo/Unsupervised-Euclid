@@ -3,6 +3,7 @@ import polars as pl
 import matplotlib.pyplot as plt
 import torch
 import os
+import json 
 
 from sklearn.decomposition import PCA
 from sklearn.cluster import HDBSCAN
@@ -14,50 +15,59 @@ from ml import preprocessing, load_models, transform_fluxes
 
 
 save_directory = su.get_save_directory(__file__, "output")
+filename = "AE_16D_2026-06-03"
+model_directory = os.path.expanduser("~/WORK/euclid-unsupervised/models/saved_models")
+
+
+with open(os.path.join(model_directory, filename + ".json"), "r") as f:
+     config = json.load(f)
+
+features_to_use = config["features_to_use"]
 df, features = lu.load_flux_data(fwhm_fluxes = True, 
                                  detection_mag=True,
                                  apply_ebv_correction=True,
-                                 extra_columns=("object_id_euclid", "SPECTYPE_desi"))
-
-
-features_to_use =lu.read_ranked_features(Nmax = 50, max_correlation=0.95)
-
-
-
-
-df = preprocessing.filter_low_SNR(df, ["magerr_detection"],50)
-print(f"Keeping {df.height} sources after S/N cut")
+                                 extra_columns=("object_id_euclid", "SPECTYPE_desi")
+                                 )
+df = preprocessing.filter_low_SNR(df, ["magerr_detection"], config["SNR_min"])
 df = preprocessing.fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
 df = preprocessing.fill_nans(df, features) #Just for safety 
 df = df.with_columns(lu._get_label_column_expr("multilabel"))
+preprocessing.print_info(df)
 
 
 train_df, validation_df = preprocessing.split_train_test(df, 
-                                                         force_label=False,
-                                                         split_seed = 26052013)
+                                                        test_size = config["TEST_SIZE"],
+                                                        force_label=config["FORCE_LABEL"],
+                                                        split_seed = config["SPLIT_SEED"])
 
 train_data, train_errors, train_labels = preprocessing.split_data_errors_labels(train_df, features_to_use)
-validation_data, validation_errors, validation_labels = preprocessing.split_data_errors_labels(validation_df, features_to_use)
+validation_data, validation_errors, validation_labels, validation_extra = preprocessing.split_data_errors_labels(validation_df, features_to_use, extra = ["object_id_euclid","label"])
 
 train_colors, validation_colors, flux_indexes, color_pairs = transform_fluxes.get_colors_pipeline(features_to_use=features_to_use,
                                                                     data = train_data,
                                                                     validation_data=validation_data)
 
-scaler, train_colors, validation_colors = preprocessing.scale_data(train_colors,validation_colors,
-                                                                   scaler = "StandardScaler",
+scaler, train_colors, validation_colors = preprocessing.scale_data(torch.tensor(train_colors, dtype =torch.float32), 
+                                                                   torch.tensor(validation_colors, dtype =torch.float32),
+                                                                   scaler = config["SCALER"],
                                                                    return_scaler=True)
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-ndim = 5
-pca = PCA(n_components=None)
-colors_reduced = pca.fit_transform(validation_colors)
-colors_reduced = colors_reduced[:,:ndim]
+model = load_models.load_model(config, model_filename = filename+"_best",
+                               model_type = "AE", device = device)
+
+
+
+model.eval()
+embeddings = model.get_embeddings(validation_colors.to(device)).cpu().numpy()
+ndim = embeddings.shape[1]
 
 hdbscan = HDBSCAN()
-predictions = hdbscan.fit_predict(colors_reduced)
+predictions = hdbscan.fit_predict(embeddings)
 
-columns = columns = [f"PC_{i}" for i in range(1, ndim+1)]
-columns.append("label")
+columns = columns = [f"embedded_{i}" for i in range(1, ndim+1)]
 columns.append("hdbscan")
-save_data = np.column_stack([colors_reduced, validation_labels.to_numpy(), predictions])
+save_data = np.column_stack([embeddings, predictions])
 save_data = pl.DataFrame(save_data, schema=columns )
-save_data.write_parquet(os.path.join(save_directory, f"hdbscan.parquet"))
+save_data = pl.concat([validation_extra, save_data], how = "horizontal")
+save_data.write_parquet(os.path.join(save_directory, f"hdbscan_AE16D.parquet"))
