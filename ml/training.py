@@ -434,6 +434,7 @@ def STAB_epoch_no_errors(dataloader,
     else:
         model.eval()
         context = torch.no_grad()
+        model.set_force_dropconnect(True)
     with context:
         for data, _ in dataloader:
             data = data.to(device)
@@ -445,6 +446,8 @@ def STAB_epoch_no_errors(dataloader,
                 optimizer.step()
             
             epoch_loss += loss.item()
+    if not training:
+        model.set_force_dropconnect(False)
 
     epoch_loss = epoch_loss/num_batches
     
@@ -487,3 +490,45 @@ def print_results(epoch, loss, mode = "Validation"):
     message = f"Epoch: {epoch}, {mode} loss: {loss}"
     print(message, flush = True)
   
+
+
+def IOB_loss(x, xhat_all, loss_fn = nn.MSELoss()):
+    loss = 0.0
+    for xhat in xhat_all:
+        loss = loss + loss_fn(x, xhat)
+    loss = loss / xhat_all.shape[0]
+    return loss
+    
+def IOB_epoch(dataloader,
+              model,
+              optimizer = None,
+              device = "cpu",
+              verbose = True):
+   
+    training = optimizer is not None
+    epoch_loss = 0.0
+    num_batches = len(dataloader)
+
+    if training:
+        model.train()
+        context = torch.enable_grad()
+    else:
+        model.eval()
+        context = torch.no_grad()
+    with context:
+        for data, _ in dataloader:
+            data = data.to(device)
+            x_hat_all = model.forward_all(data)
+            loss = IOB_loss(data, xhat_all = x_hat_all)
+            if training:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+            epoch_loss += loss.item()
+
+    epoch_loss = epoch_loss/num_batches
+    
+    if verbose:
+        mode = "Train" if training else "Validation"
+        print(f"{mode}: tot_loss = {epoch_loss:>7f}", flush = True)
+    return epoch_loss

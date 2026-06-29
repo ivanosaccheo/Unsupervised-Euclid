@@ -15,7 +15,7 @@ def load_model(config,
                device = "cpu",
                ):
     
-    available_models = ["SCARF", "VAE", "AE"]
+    available_models = ["SCARF", "VAE", "AE", "STAB"]
     
     model_type = config.get("model", model_type).upper()
     if not model_type in available_models:
@@ -49,7 +49,16 @@ def load_model(config,
                   dropout = config["dropout"],
                   input_dropout = config["input_dropout"],
                   batch_norm = config["batch_norm"]).to(device)
-
+    
+    elif model_type == "STAB":
+        model = models_library.STAB(
+                                input_dim = config["input_dim"],
+                                encoder_output_dim =  config["encoder_output_dim"],
+                                encoder_hidden_dims = config["encoder_hidden_dims"],
+                                predictor_hidden_dims = config["predictor_hidden_dims"],
+                                dropconnect = config["dropconnect"],
+                                batch_norm = config["batch_norm"]
+                                )
     model = model.to(device)
     if load_params:
         state_dict = torch.load(os.path.join(save_directory,model_filename + ".pt"), map_location=device)

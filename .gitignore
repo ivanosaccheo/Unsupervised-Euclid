@@ -34,6 +34,7 @@ __pycache__/
 #Plot
 *.png
 *.pdf 
+*.gif
 
 
 # OS

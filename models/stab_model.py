@@ -16,7 +16,7 @@ from ml import datasets
 
 Nfeat = 180
 _debug = False
-filename = "STAB"
+filename = "STAB_02"
 features_to_use = lu.read_ranked_features(kind = "multilabel", Nmax=Nfeat, max_correlation=1.1,
                         keep_diff_features=False)
 
@@ -30,14 +30,14 @@ config = {
     "FORCE_LABEL" : False, 
     "TEST_SIZE" : 0.3,
     "SCALER" : "RobustScaler_torch",
-    "NEPOCHS" : 1000,
+    "NEPOCHS" : 2000,
     "BATCH_SIZE" : 1024,
     "input_dim" : len(features_to_use),
     "encoder_output_dim" : 32,
     "encoder_hidden_dims" : [128, 64, 32],
     "predictor_hidden_dims" : [],
     "batch_norm" : True,
-    "dropconnect" : 0.6,
+    "dropconnect" : 0.2,
     "input_dropout" : 0.0,
     "error_sampling" : False,
     }
@@ -123,7 +123,7 @@ model = models_library.STAB(
 
 optimizer = torch.optim.AdamW(model.parameters(), lr = config["LEARNING_RATE"], weight_decay=1e-5)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max = config["NEPOCHS"], eta_min= config["LEARNING_RATE"]*0.01)
-earlystopper = training.EarlyStopper(patience = 200)
+earlystopper = training.EarlyStopper(patience = 20000)
 
 history =[]
 for epoch in range(config["NEPOCHS"]):
@@ -179,15 +179,15 @@ for epoch in range(config["NEPOCHS"]):
     #clf_metrics = training.linear_classification(train_embeddings,labeled_train_labels, 
     #                                             validation_embeddings, labeled_validation_labels)
     
-    if epoch%20 == 0:
-        training.print_results(epoch, val_loss)
-        model.eval()
-        validation_embeddings = model.get_embeddings(validation_colors.to(device)).detach().cpu().numpy()
-        validation_embeddings = pl.DataFrame(validation_embeddings)
-        validation_embeddings = validation_embeddings.with_columns(extra)
-
-        if not _debug:
-            validation_embeddings.write_parquet(os.path.join(save_directory_embeddings, f"{int(epoch)}.parquet")) 
+    #if epoch%20 == 0:
+    #    training.print_results(epoch, val_loss)
+    #    model.eval()
+    #    validation_embeddings = model.get_embeddings(validation_colors.to(device)).detach().cpu().numpy()
+    #    validation_embeddings = pl.DataFrame(validation_embeddings)
+    #    validation_embeddings = validation_embeddings.with_columns(extra)
+    #
+    #    if not _debug:
+    #        validation_embeddings.write_parquet(os.path.join(save_directory_embeddings, f"{int(epoch)}.parquet")) 
 
     history.append(training.update_history(epoch, train_loss, val_loss))
     early_stop_flag = earlystopper.check_early_stopping(val_loss=val_loss)
@@ -205,7 +205,7 @@ for epoch in range(config["NEPOCHS"]):
     elif need_saving:
         su.save_training_state(model, 
                                history = history, 
-                               filename = filename,
+                               filename = filename,  
                                save_directory= save_directory,
                                save_directory_plot=save_directory_plot)
     if early_stop_flag:

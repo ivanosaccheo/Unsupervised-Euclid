@@ -16,9 +16,11 @@ from utility import save_utility as su
 from ml import preprocessing, training, models_library, plot_library, transform_fluxes
 from ml import datasets
 
+
+print("Training the SCARF Model", flush = True)
 Nfeat = 180
 _debug = False
-filename = "SCARF"
+filename = "SCARF_128"
 features_to_use = lu.read_ranked_features(kind = "multilabel", Nmax=Nfeat, max_correlation=1.1,
                         keep_diff_features=False)
 
@@ -31,20 +33,20 @@ config = {
     "FORCE_LABEL" : False, 
     "TEST_SIZE" : 0.3,
     "SCALER" : "RobustScaler_torch",
-    "NEPOCHS" : 1000,
+    "NEPOCHS" : 2000,
     "BATCH_SIZE" : 1024,
     "input_dim" : len(features_to_use),
-    "encoder_output_dim" : 32,
-    "pre_train_head_output_dim" : 32,
+    "encoder_output_dim" : 128,
+    "pre_train_head_output_dim" : 128,
     "class_head_output_dim" : 3,
-    "encoder_hidden_dims" : [128, 128, 64, 32],
-    "pre_train_head_hidden_dims" : [32],
-    "class_head_hidden_dims" : [16],
+    "encoder_hidden_dims" : [128, 128, 128],
+    "pre_train_head_hidden_dims" : [128],
+    "class_head_hidden_dims" : [64, 32, 16],
     "batch_norm" : True,
     "dropout" : 0.04,
     "input_dropout" : 0.00,
-    "corruption_rate" :  0.3,
-    "loss_temperature" :  0.1,
+    "corruption_rate" :  0.5,
+    "loss_temperature" :  0.3,
     "error_sampling" : False,
     }
 
@@ -199,13 +201,13 @@ for epoch in range(config["NEPOCHS"]):
     
     if epoch%20 == 0:
         training.print_results(epoch, val_loss)
-        model.eval()
-        validation_embeddings = model.get_embeddings(validation_colors.to(device)).detach().cpu().numpy()
-        validation_embeddings = pl.DataFrame(validation_embeddings)
-        validation_embeddings = validation_embeddings.with_columns(extra)
-
-        if not _debug:
-            validation_embeddings.write_parquet(os.path.join(save_directory_embeddings, f"{int(epoch)}.parquet")) 
+        #model.eval()
+        #validation_embeddings = model.get_embeddings(validation_colors.to(device)).detach().cpu().numpy()
+        #validation_embeddings = pl.DataFrame(validation_embeddings)
+        #validation_embeddings = validation_embeddings.with_columns(extra)
+        #
+        #if not _debug:
+        #    validation_embeddings.write_parquet(os.path.join(save_directory_embeddings, f"{int(epoch)}.parquet")) 
 
     history.append(training.update_history(epoch, train_loss, val_loss))
     early_stop_flag = earlystopper.check_early_stopping(val_loss=val_loss)
@@ -245,7 +247,7 @@ if not _debug:
 ########################################
 ################# Fine tuning with classifier
 
-filename = filename.replace("SCARF", "SCARF_finetuned")
+filename = filename.replace("SCARF_128", "SCARF_128_finetuned")
 
 if config["error_sampling"]:
     train_dataset = datasets.AstroDataset(label_train_data, label_train_labels, X_errors = label_train_errors)
@@ -260,15 +262,15 @@ train_dataloader = DataLoader(train_dataset, batch_size= config["BATCH_SIZE"], s
 validation_dataloader = DataLoader(validation_dataset, batch_size = config["BATCH_SIZE"], pin_memory = True, shuffle = False)
 
 
-model.freeze_encoder(unfreeze_last_n=1)
+model.freeze_encoder(unfreeze_last_n=0)
 
 optimizer = torch.optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()),
-                           lr = config["LEARNING_RATE"]/10, weight_decay=1e-5)
+                           lr = config["LEARNING_RATE"], weight_decay=1e-5)
 
 
-earlystopper = training.EarlyStopper(patience = 15)
+earlystopper = training.EarlyStopper(patience = 50)
 history =[]
-for epoch in range(max(1,int(config["NEPOCHS"]/5))):
+for epoch in range(max(1,int(config["NEPOCHS"]/3))):
 
     if config["error_sampling"]:
         train_loss = training.SCARF_epoch_classifier(

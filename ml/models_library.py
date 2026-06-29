@@ -239,9 +239,13 @@ class DropConnect(nn.Linear):
                  p = 0.0, bias = True):
         super().__init__(in_features = in_features, out_features = out_features, bias = bias)
         self.p = p
+        self.force_dropconnect = False
 
     def forward(self, x):
-        if self.training and self.p >0:
+        
+        use_dropconnect = (self.force_dropconnect or self.training) and self.p >0
+
+        if use_dropconnect:
             weight = nn.functional.dropout(self.weight, p = self.p, training=True)
         else:
             weight = self.weight
@@ -329,15 +333,59 @@ class STAB(nn.Module):
            self.train()
         return encoded
     
+    def set_force_dropconnect(self, value=True):
+        """Allows to use DropConnect also in eval() mode for validation loss"""
+        for module in self.modules():
+            if isinstance(module, DropConnect):
+                module.force_dropconnect = value
 
+
+class IOB(AE):
+
+    def __init__(self, 
+                 input_dim, 
+                 latent_dim, 
+                 hidden_dims, 
+                 dropout : float = 0.0,
+                 input_dropout : float = 0.0,
+                 batch_norm = True,
+                 activation_func = nn.LeakyReLU):
+        super().__init__(input_dim=input_dim,
+                         latent_dim = latent_dim,
+                         hidden_dims=hidden_dims,
+                         dropout = dropout,
+                         input_dropout=input_dropout,
+                         batch_norm=batch_norm,
+                         activation_func=activation_func)
+        
+        self.latent_dim = latent_dim
+
+    def mask_latent(self, z, n_open : int):
+        if (n_open < 0) or (n_open > self.latent_dim):
+            raise ValueError(f"n_open must be between 0 and {self.latent_dim}")
+        z_masked = torch.zeros_like(z)
+        z_masked[:, :n_open] = z[:,:n_open]
+        return z_masked
     
+    def forward(self, x, n_open = None):
+        if n_open is None:
+            n_open = self.latent_dim
+        z = self.encoder(x)
+        z_masked = self.mask_latent(z, n_open = n_open)
+        xhat = self.decoder(z_masked)
+        return xhat
+    
+    def forward_all(self, x):
+        z = self.encoder(x)
+        reconstructions= []
+        for i in range(self.latent_dim+1):
+            z_i = self.mask_latent(z, n_open = i)
+            x_hat_i = self.decoder(z_i)
+            reconstructions.append(x_hat_i)
+        
+        x_hat_all = torch.stack(reconstructions, dim = 0)
+
+        return x_hat_all
         
 
-
-
-
-
-                 
-                 
-                 
                  
