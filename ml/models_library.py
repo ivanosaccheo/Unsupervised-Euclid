@@ -38,6 +38,12 @@ class BaseDense(nn.Module):
     def forward(self, x):
         x_hat = self.model(x)
         return x_hat
+    
+    def set_dropout_p(self, p):
+        for module in self.modules():
+            if isinstance(module, nn.Dropout):
+                module.p = p
+
 
 class VEncoder(BaseDense):
 
@@ -114,6 +120,10 @@ class AE(nn.Module):
         z = self.encoder(x)
         xhat = self.decoder(z)
         return xhat
+    
+    def set_dropout_p(self, p):
+        self.encoder.set_dropout_p(p)
+        self.decoder.set_dropout_p(p)
     
     @torch.inference_mode()
     def get_embeddings(self, x):
@@ -222,16 +232,20 @@ class SCARF(nn.Module):
         for param in self.encoder.parameters():
             param.requires_grad = True
         return self
-
+    
+    def set_dropout_p(self, p):
+        self.encoder.set_dropout_p(p)
+        self.pretraining_head.set_dropout_p(p)
+        self.classification_head.set_dropout_p(p)
+        
     @torch.inference_mode()
     def get_embeddings(self, x, normalize = False):
+        was_training = self.training
+        self.eval()
         encoded = self.encoder(x)
-        if normalize:
-            encoded = nn.functional.normalize(encoded, dim=1)
-        
+        if was_training:
+           self.train()
         return encoded
-    
-
 
 class DropConnect(nn.Linear):
 
@@ -366,7 +380,7 @@ class IOB(AE):
         z_masked = torch.zeros_like(z)
         z_masked[:, :n_open] = z[:,:n_open]
         return z_masked
-    
+
     def forward(self, x, n_open = None):
         if n_open is None:
             n_open = self.latent_dim

@@ -485,24 +485,40 @@ def linear_classification(X_train, y_train, X_val, y_val):
 
     return results
 
- 
+
 def print_results(epoch, loss, mode = "Validation"):
     message = f"Epoch: {epoch}, {mode} loss: {loss}"
     print(message, flush = True)
   
 
+def IOB_loss(x, xhat_all, loss_fn = nn.MSELoss(), p = None):
+    if p is not None and not (0 < p < 1):
+        raise ValueError(
+            f"You used p = {p}, p must be either None or in (0, 1)")
 
-def IOB_loss(x, xhat_all, loss_fn = nn.MSELoss()):
-    loss = 0.0
-    for xhat in xhat_all:
-        loss = loss + loss_fn(x, xhat)
-    loss = loss / xhat_all.shape[0]
-    return loss
+    if p is None:
+        loss = 0.0
+        for xhat in xhat_all:
+            loss = loss + loss_fn(x, xhat)
+
+        return loss / xhat_all.shape[0]
+
+    else:
+        loss = 0.0
+        weight_sum = 0.0
+
+        for k, xhat in enumerate(xhat_all):
+            coeff = ((1 - p) ** k) * p
+            loss = loss + coeff * loss_fn(x, xhat)
+            weight_sum = weight_sum + coeff
+
+        return loss / weight_sum
     
 def IOB_epoch(dataloader,
               model,
               optimizer = None,
               device = "cpu",
+              p = None,
               verbose = True):
    
     training = optimizer is not None
@@ -519,7 +535,7 @@ def IOB_epoch(dataloader,
         for data, _ in dataloader:
             data = data.to(device)
             x_hat_all = model.forward_all(data)
-            loss = IOB_loss(data, xhat_all = x_hat_all)
+            loss = IOB_loss(data, xhat_all = x_hat_all, p=p)
             if training:
                 optimizer.zero_grad()
                 loss.backward()
@@ -532,3 +548,6 @@ def IOB_epoch(dataloader,
         mode = "Train" if training else "Validation"
         print(f"{mode}: tot_loss = {epoch_loss:>7f}", flush = True)
     return epoch_loss
+
+
+

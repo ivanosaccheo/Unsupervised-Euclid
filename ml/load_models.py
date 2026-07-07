@@ -15,7 +15,7 @@ def load_model(config,
                device = "cpu",
                ):
     
-    available_models = ["SCARF", "VAE", "AE", "STAB"]
+    available_models = ["SCARF", "VAE", "AE", "STAB", "IOB"]
     
     model_type = config.get("model", model_type).upper()
     if not model_type in available_models:
@@ -59,6 +59,13 @@ def load_model(config,
                                 dropconnect = config["dropconnect"],
                                 batch_norm = config["batch_norm"]
                                 )
+    elif model_type == "IOB":
+        model  = models_library.IOB(input_dim = config["input_dim"],
+                                latent_dim=config["latent_dim"],
+                                hidden_dims=config["hidden_dims"],
+                                dropout = config["dropout"],
+                                input_dropout = config["input_dropout"],
+                                batch_norm = config["batch_norm"])
     model = model.to(device)
     if load_params:
         state_dict = torch.load(os.path.join(save_directory,model_filename + ".pt"), map_location=device)

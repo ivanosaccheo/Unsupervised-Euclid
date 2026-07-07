@@ -3,7 +3,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from matplotlib.colors import LogNorm
-
+from utility import survey_data 
+from utility import load_utility as lu
 
 def plot_latent_space(
     mu,
@@ -139,7 +140,167 @@ def plot_umap(embeddings, labels, filename, directory = None, **kwargs):
     plt.close(fig)
     
 
+def _get_edges(values):
 
+    values = np.asarray(values, dtype=float)
+
+    if len(values) == 1:
+        return np.array([values[0] - 0.5, values[0] + 0.5])
+
+    mids = 0.5 * (values[1:] + values[:-1])
+    first = values[0] - (mids[0] - values[0])
+    last = values[-1] + (values[-1] - mids[-1])
+
+    return np.concatenate([[first], mids, [last]])
+
+
+def plot_metric_grid(
+    x,
+    y,
+    z,
+    ax=None,
+    xlabel="",
+    ylabel="",
+    plot_cbar = True,
+    cbar_label="metric",
+    cmap="viridis",
+    annotate=False,
+    fmt=".3f",
+    **kwargs,
+):
+
+    x = np.asarray(x)
+    y = np.asarray(y)
+    z = np.asarray(z)
+
+    if not (len(x) == len(y) == len(z)):
+        raise ValueError("x, y and z must have the same length.")
+
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(7, 5))
+    else:
+        fig = ax.figure
+
+    x_unique = np.sort(np.unique(x))
+    y_unique = np.sort(np.unique(y))
+
+    grid = np.full((len(y_unique), len(x_unique)), np.nan)
+
+    for xx, yy, zz in zip(x, y, z):
+        i = np.where(y_unique == yy)[0][0]
+        j = np.where(x_unique == xx)[0][0]
+        grid[i, j] = zz
+
+    x_edges = _get_edges(x_unique)
+    y_edges = _get_edges(y_unique)
+
+    mesh = ax.pcolormesh(
+        x_edges,
+        y_edges,
+        grid,
+        cmap=cmap,
+        shading="auto",
+        **kwargs,
+    )
+    if plot_cbar:
+        cbar = fig.colorbar(mesh, ax=ax)
+        cbar.set_label(cbar_label)
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+
+    if annotate:
+        for i, yy in enumerate(y_unique):
+            for j, xx in enumerate(x_unique):
+                if not np.isnan(grid[i, j]):
+                    ax.text(
+                        xx,
+                        yy,
+                        format(grid[i, j], fmt),
+                        ha="center",
+                        va="center",
+                        color="white",
+                    )
+
+    return fig, ax, grid
+
+def get_source(df, index,  key):
+    if key == "index":
+        return df[index]
+    else:
+        return df.filter(df[key] == index)
+    
+
+
+def plot_sed(idx, df, 
+             flux_type = "1fwhm", 
+             key = "object_id_euclid", 
+             ax = None, 
+             set_ylims = True,
+             set_xlims = True,
+             units = "cgs",
+             **kwargs,):
+    allowed_flux_types = ("templatefit", "1fwhm", "2fwhm", "3fwhm", "4fwhm")
+    if flux_type not in allowed_flux_types:
+        raise KeyError(f"flux_type must be one of {allowed_flux_types}")
+
+
+    if "c" not in kwargs:
+       kwargs["c"] = "k"
+    if "ls" not in kwargs:
+       kwargs["ls"] = "none"
+    if "marker" not in kwargs:
+       kwargs["marker"] = "o"
+    
+    
+    source = get_source(df, idx, key) 
+
+    if flux_type =="templatefit":
+        flux_columns = lu.get_templatefit_flux_columns(source.schema)
+    else:
+        aper = int(flux_type.split("fwhm")[0])
+        flux_columns = lu.get_fwhm_flux_columns(source.schema, fwhm_values = (aper,))
+    flux_error_columns = lu.get_fluxerror_columns(source.schema, flux_columns)
+    
+    filternames = [i.replace("flux_","") for i in flux_columns]
+    if flux_type =="templatefit":
+        filternames = [i.split("_total")[0].replace("ext_","") for i in filternames]
+    else:
+        filternames = [i.split(f"_{aper}fwhm")[0].replace("ext_","") for i in filternames]
+    wavlens = np.asarray([survey_data._FILTER_WAVELENGHTS[filtername] for filtername in filternames])
+    fluxes = source[flux_columns].to_numpy().squeeze()
+    errors = source[flux_error_columns].to_numpy().squeeze()
+
+
+    upperlimits = errors >= fluxes
+    detections = ~upperlimits
+
+    const =  1e-29 * 2.998e18 / wavlens if units == "cgs" else 1
+    fluxes = const * fluxes
+    errors = const * errors
+    if ax is None:
+        fig, ax = plt.subplots()
+    
+    ax.errorbar(wavlens[detections],fluxes[detections],yerr=errors[detections],
+                **kwargs)
+
+    ax.errorbar(wavlens[upperlimits],errors[upperlimits], yerr=0.3 * errors[upperlimits], 
+                uplims=True, **kwargs)
+
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+
+    if set_ylims:
+        ymax = np.nanmax(fluxes[detections] + errors[detections])
+        ymin =  np.nanmin(fluxes[detections] - errors[detections])
+        ax.set_ylim(ymin/3, ymax*3)
+    if set_xlims:
+        xmax = np.nanmax(wavlens)
+        xmin =  np.nanmin(wavlens)
+        ax.set_xlim(xmin/3, xmax*3)
+
+    
+    return ax
 
 
 

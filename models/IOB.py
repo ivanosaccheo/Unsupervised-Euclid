@@ -7,9 +7,6 @@ from torch.utils.data import TensorDataset, DataLoader
 import torch
 import json
 import matplotlib.pyplot as plt
-import umap
-
-from scarf.loss import NTXent
 
 from utility import load_utility as lu
 from utility import save_utility as su
@@ -18,9 +15,9 @@ from ml import datasets
 
 
 print("Training the IOB Model", flush = True)
-Nfeat = 180
+Nfeat = 300
 _debug = False
-filename = "IOB"
+filename = "IOB_heavy"
 features_to_use = lu.read_ranked_features(kind = "multilabel", Nmax=Nfeat, max_correlation=1.1,
                         keep_diff_features=False)
 
@@ -28,19 +25,20 @@ config = {
     "SNR_min" : 50,
     "FILL_NAN_VALUES" : True,
     "features_to_use" : features_to_use,
-    "LEARNING_RATE" : 0.001,
+    "LEARNING_RATE" : 0.01,
     "SPLIT_SEED" : 26052013,
     "FORCE_LABEL" : False, 
     "TEST_SIZE" : 0.3,
     "SCALER" : "RobustScaler_torch",
-    "NEPOCHS" : 1000,
+    "NEPOCHS" : 2000,
     "BATCH_SIZE" : 1024,
     "input_dim" : len(features_to_use),
-    "latent_dim" : 32,
+    "latent_dim" : 16,
     "hidden_dims" : [128, 64, 32],
-    "batch_norm" : True,
-    "dropout" : 0.04,
+    "batch_norm" : False,
+    "dropout" : 0.0,
     "input_dropout" : 0.00,
+    "p" : None,
     "model" : "IOB"
     }
 
@@ -102,10 +100,13 @@ model = models_library.IOB(input_dim = config["input_dim"],
                         input_dropout = config["input_dropout"],
                         batch_norm = config["batch_norm"]).to(device)
 
+
+model.set_dropout_p(p = 0.0)
+T_max = 1000
+eta_min = 1e-6
 optimizer = torch.optim.AdamW(model.parameters(), lr = config["LEARNING_RATE"], weight_decay=1e-5)
-scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max = config["NEPOCHS"], eta_min= config["LEARNING_RATE"]*0.01)
-ntxent_loss = NTXent(temperature = config["loss_temperature"])
-earlystopper = training.EarlyStopper(patience = 200)
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max =T_max, eta_min= eta_min)
+earlystopper = training.EarlyStopper(patience = 300)
 
 history =[]
 for epoch in range(config["NEPOCHS"]):
@@ -114,14 +115,20 @@ for epoch in range(config["NEPOCHS"]):
                                     model = model,
                                     optimizer = optimizer,
                                     device = device,
+                                    p = config["p"],
                                     verbose = False,)
     val_loss = training.IOB_epoch(
                                 dataloader = validation_dataloader,
                                 model = model, 
                                 device = device, 
+                                p = config["p"],
                                 verbose = False)
     
-    scheduler.step()
+    if epoch<T_max:
+        scheduler.step()
+    else:
+        for param_group in optimizer.param_groups:
+            param_group["lr"] = eta_min
 
     if epoch%20 == 0:
         training.print_results(epoch, val_loss)
@@ -146,6 +153,9 @@ for epoch in range(config["NEPOCHS"]):
                                filename = filename,
                                save_directory= save_directory,
                                save_directory_plot=save_directory_plot)
-    if early_stop_flag:
-        print(f"Training early stop at Epoch: {epoch}", flush = True)
-        break
+        
+    #if early_stop_flag:
+    #    print(f"Training early stop at Epoch: {epoch}", flush = True)
+    #    break
+
+    

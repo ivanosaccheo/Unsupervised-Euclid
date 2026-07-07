@@ -1,8 +1,21 @@
 import pandas as pd
 import numpy as np
+
 import matplotlib.pyplot as plt
 from scipy.interpolate import interp1d
 import os
+
+
+
+def _to_numpy(x):
+    import torch
+    import polars as pl 
+    if  isinstance(x, torch.Tensor):
+        x = x.detach().cpu().numpy()
+    elif isinstance(x, pl.DataFrame):
+        x = x.to_numpy()
+    return x.squeeze()
+
 
 
 def my_binned_statistic(x, y, 
@@ -248,3 +261,31 @@ def density_plot(x,
                 **kwargs,
     )
     return ax
+
+
+def get_metric(true, predicted, metric = "completeness"):
+
+    true = _to_numpy(true).astype(bool)
+    predicted = _to_numpy(predicted).astype(bool)
+
+    tp = np.logical_and(true, predicted).astype(int).sum()
+    fn = np.logical_and(true,  ~predicted).astype(int).sum()
+    fp = np.logical_and(~true, predicted).astype(int).sum()
+
+    if metric == "count":
+        statistic = tp
+
+    elif metric == "completeness":
+        statistic = tp/(tp+fn) if (tp+fn) > 0 else np.nan
+
+    elif metric == "precision":
+        statistic = tp/(tp+fp) if (tp+fp) > 0 else np.nan
+
+    elif metric == "count_true":
+        statistic = tp + fn
+    
+    elif metric == "count_predicted":
+        statistic = tp + fp
+
+    return statistic
+    
