@@ -17,24 +17,24 @@ from ml import datasets
 print("Training the IOB Model", flush = True)
 Nfeat = 300
 _debug = False
-filename = "IOB_heavy"
-features_to_use = lu.read_ranked_features(kind = "multilabel", Nmax=Nfeat, max_correlation=1.1,
+filename = "IOB_test"
+features_to_use = lu.read_ranked_features(kind = "test", Nmax=Nfeat, max_correlation=0.95,
                         keep_diff_features=False)
 
 config = {
     "SNR_min" : 50,
     "FILL_NAN_VALUES" : True,
     "features_to_use" : features_to_use,
-    "LEARNING_RATE" : 0.01,
+    "LEARNING_RATE" : 0.001,
     "SPLIT_SEED" : 26052013,
     "FORCE_LABEL" : False, 
     "TEST_SIZE" : 0.3,
     "SCALER" : "RobustScaler_torch",
-    "NEPOCHS" : 2000,
+    "NEPOCHS" : 3000,
     "BATCH_SIZE" : 1024,
     "input_dim" : len(features_to_use),
     "latent_dim" : 16,
-    "hidden_dims" : [128, 64, 32],
+    "hidden_dims" : [32, 32],
     "batch_norm" : False,
     "dropout" : 0.0,
     "input_dropout" : 0.00,
@@ -62,8 +62,11 @@ df, features = lu.load_flux_data(fwhm_fluxes = True,
                                  extra_columns=("object_id_euclid", "SPECTYPE_desi")
                                  )
 df = preprocessing.filter_low_SNR(df, ["magerr_detection"], config["SNR_min"])
-df = preprocessing.fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
-df = preprocessing.fill_nans(df, features) #Just for safety 
+#df = preprocessing.fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
+#df = preprocessing.fill_nans(df, features) #Just for safety 
+features_required = np.unique(lu.reconstruct_names_from_colors(features_to_use)).tolist()
+df = preprocessing.drop_nans(df, features_required) #Just for safety 
+df = preprocessing.drop_nonpositives(df, features_required)
 df = df.with_columns(lu._get_label_column_expr("multilabel"))
 preprocessing.print_info(df)
 
@@ -101,10 +104,10 @@ model = models_library.IOB(input_dim = config["input_dim"],
                         batch_norm = config["batch_norm"]).to(device)
 
 
-model.set_dropout_p(p = 0.0)
-T_max = 1000
-eta_min = 1e-6
-optimizer = torch.optim.AdamW(model.parameters(), lr = config["LEARNING_RATE"], weight_decay=1e-5)
+#model.set_dropout_p(p = 0.0)
+T_max = 1200
+eta_min = 1e-5
+optimizer = torch.optim.AdamW(model.parameters(), lr = config["LEARNING_RATE"])
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max =T_max, eta_min= eta_min)
 earlystopper = training.EarlyStopper(patience = 300)
 
@@ -131,28 +134,29 @@ for epoch in range(config["NEPOCHS"]):
             param_group["lr"] = eta_min
 
     if epoch%20 == 0:
+        training.print_results(epoch, train_loss, mode = "Training")
         training.print_results(epoch, val_loss)
-
-
-    history.append(training.update_history(epoch, train_loss, val_loss))
-    early_stop_flag = earlystopper.check_early_stopping(val_loss=val_loss)
-    need_saving = ((epoch%200 == 0) or (epoch == config["NEPOCHS"]-1) or early_stop_flag)
-    need_saving = need_saving and (not _debug)
-    best_loss = earlystopper.check_best_loss(val_loss = val_loss)
     
-    if best_loss & (epoch > 80):
-        su.save_training_state(model, 
-                               history = history, 
-                               filename = filename + "_best",
-                               save_directory= save_directory,
-                               save_directory_plot=save_directory_plot)
+    history.append(training.update_history(epoch, train_loss, val_loss))
+    best_loss = earlystopper.check_best_loss(val_loss = val_loss)
+    early_stop_flag = earlystopper.check_early_stopping(val_loss = val_loss)
 
-    elif need_saving:
+    need_saving = (((epoch > 0) and (epoch % 200 == 0)) or
+                  (epoch == config["NEPOCHS"]-1) or 
+                  best_loss or 
+                  early_stop_flag)
+    need_saving = need_saving and (not _debug)
+
+    if need_saving:
         su.save_training_state(model, 
                                history = history, 
-                               filename = filename,
+                               filename = filename + "_best" if best_loss else filename,
                                save_directory= save_directory,
                                save_directory_plot=save_directory_plot)
+    if early_stop_flag:
+        print(f"Pre-Training early stop at Epoch: {epoch}", flush = True)
+        break
+
         
     #if early_stop_flag:
     #    print(f"Training early stop at Epoch: {epoch}", flush = True)

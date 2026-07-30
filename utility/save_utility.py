@@ -40,3 +40,15 @@ def save_training_state(model,
     if save_directory_plot is not None:
         plot_library.plot_training(history_df["train_loss"], history_df["validation_loss"],
                                    filename = filename + ".png", directory=save_directory_plot)
+
+
+def get_scratch_dir():
+    return "/scratch/extra/ELSA/ivano.saccheo2"
+
+
+def get_optuna_storage(database_name = "optuna.db" ):
+    db_path = os.path.join(get_scratch_dir(), "results", database_name)
+    storage = f"sqlite:///{db_path}"
+    return storage
+
+    

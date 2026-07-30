@@ -122,7 +122,7 @@ class RobustScaler_torch:
         elif isinstance(X, np.ndarray):
             median = self.median.detach().cpu().numpy()
             IQR = self.IQR.detach().cpu().numpy()
-            return X * median  + IQR
+            return X * IQR + median
 
         else:
             raise TypeError(f"Unsupported type: {type(X)}")
@@ -386,14 +386,22 @@ def clean_data(df, config, verbose = True):
 
 def data_pipeline(df, features, config, 
                   extra = None,
+                  fill_nan = True,
+                  return_scaler = False,
                   verbose = True):
     
     """Restituisce solo colori e labels e extra, eventualmente, prima per training, poi validation"""
     from ml import transform_fluxes
     features_to_use = config["features_to_use"]
     df = filter_low_SNR(df, ["magerr_detection"], config["SNR_min"])
-    df = fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
-    df = fill_nans(df, features) 
+    if fill_nan:
+        df = fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
+        df = fill_nans(df, features) 
+    else:
+        features_required = np.unique(lu.reconstruct_names_from_colors(features_to_use)).tolist()
+        df = drop_nans(df, features_required) 
+        df = drop_nonpositives(df, features_required)
+
     df = df.with_columns(lu._get_label_column_expr("multilabel"))
     if verbose:
         print_info(df)
@@ -408,10 +416,13 @@ def data_pipeline(df, features, config,
     train_colors, validation_colors, _, _ = transform_fluxes.get_colors_pipeline(features_to_use=features_to_use,
                                                                         data = train_split[0],
                                                                         validation_data=validation_split[0])
-    train_colors, validation_colors = scale_data(torch.tensor(train_colors, dtype =torch.float32), 
+    scaler, train_colors, validation_colors = scale_data(torch.tensor(train_colors, dtype =torch.float32), 
                                                 torch.tensor(validation_colors, dtype =torch.float32),
                                                 scaler = config["SCALER"],
-                                                return_scaler=False)
+                                                return_scaler=True)
+    if return_scaler:
+            return (train_colors, *train_split[1:]), (validation_colors, *validation_split[1:]), scaler
+
     return (train_colors, *train_split[1:]), (validation_colors, *validation_split[1:])
 
 

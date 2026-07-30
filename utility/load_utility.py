@@ -125,7 +125,7 @@ def _sort_flux_columns_by_wavelength(flux_columns, band_order=BAND_ORDER):
     return sorted(flux_columns, key=lambda col: _band_key(col, band_order))
 
 
-def _get_label_column_expr(classifier_type):
+def _get_label_column_expr(classifier_type, pstar_min  = 0.9, pstar_max = 0.1, label_name ="label"):
 
     if classifier_type in ["GALAXY", "STAR", "QSO"]:
         expression = (pl.when(pl.col("SPECTYPE_desi") == classifier_type).then(1)
@@ -135,7 +135,13 @@ def _get_label_column_expr(classifier_type):
         expression = (pl.when(pl.col("SPECTYPE_desi") == "STAR").then(0)
                         .when(pl.col("SPECTYPE_desi") == "GALAXY").then(1)
                         .when(pl.col("SPECTYPE_desi") == "QSO").then(2)
-                        .otherwise(-1).alias("label"))
+                        .otherwise(-1).alias(label_name))
+    elif classifier_type == "binary":
+
+        expression = (pl.when((pl.col("phz_star_prob_euclid") > pstar_min) & (pl.col("mumax_minus_mag_euclid") < -2.6)).then(0)
+                        .when((pl.col("phz_star_prob_euclid") < pstar_max) & (pl.col("mumax_minus_mag_euclid") > -2.6)).then(1)
+                        .otherwise(-1).alias(label_name))
+                             
     else:
         raise ValueError("Wrong classifier specified")
     
@@ -337,15 +343,28 @@ def _get_fwhm_pairs(fwhm_columns,
             
     return pairs, names
 
-
+def parse_color_into_bands(color_name):
+     parts = color_name.split("-")
+     return parts
+    
 def reconstruct_names_from_colors(color_names):
     fluxes_1, fluxes_2 = [], []
     for name in color_names:
         if ("fwhm_aper_euclid" in name) and ("-" in name):
-            parts = name.split("-")
+            parts = parse_color_into_bands(name)
             fluxes_1.append("flux_" + parts[0])
             fluxes_2.append("flux_" + parts[1])
     return fluxes_1, fluxes_2
+
+def reconstruct_bands_from_colors(color_names):
+    bands_1, bands_2 = [], []
+    for name in color_names:
+        if ("fwhm_aper_euclid" in name) and ("-" in name):
+            parts = name.split("-")
+            bands_1.append(parts[0])
+            bands_2.append(parts[1])
+    return bands_1, bands_2
+
 
 def get_color_names_from_features(features_list):
     """Data una lista di features con lo schema dei nomi di ranked features, 

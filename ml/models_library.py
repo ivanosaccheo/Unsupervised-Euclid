@@ -127,11 +127,14 @@ class AE(nn.Module):
     
     @torch.inference_mode()
     def get_embeddings(self, x):
+        was_training = self.training
+        self.eval()
         encoded = self.encoder(x)
+        if was_training:
+            self.train()
         return encoded
 
     
-
 class SCARF(nn.Module):
     """
     Adapted from https://github.com/clabrugere/pytorch-scarf with 
@@ -239,7 +242,7 @@ class SCARF(nn.Module):
         self.classification_head.set_dropout_p(p)
         
     @torch.inference_mode()
-    def get_embeddings(self, x, normalize = False):
+    def get_embeddings(self, x):
         was_training = self.training
         self.eval()
         encoded = self.encoder(x)

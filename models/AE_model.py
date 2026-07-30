@@ -14,10 +14,11 @@ from utility import save_utility as su
 from ml import preprocessing, training, models_library, plot_library, transform_fluxes
 from ml import datasets
 
-Nfeat = 180
+Nfeat = 120
 _debug = False
-filename = "AE_32D"
-features_to_use = lu.read_ranked_features(kind = "multilabel", Nmax=Nfeat, max_correlation=1.1,
+filename = "AE_6D_optuna"
+
+features_to_use = lu.read_ranked_features(kind = "1fwhm", Nmax=120, max_correlation=1.2,
                         keep_diff_features=False)
 
 config = {
@@ -29,13 +30,13 @@ config = {
     "FORCE_LABEL" : False, 
     "TEST_SIZE" : 0.3,
     "SCALER" : "RobustScaler_torch",
-    "NEPOCHS" : 2000,
+    "NEPOCHS" : 4000,
     "BATCH_SIZE" : 1024,
     "input_dim" : len(features_to_use),
-    "latent_dim" : 32,
-    "hidden_dims" : [512, 128, 128, 64],
-    "batch_norm" : True,
-    "dropout" : 0.01,
+    "latent_dim" : 6,
+    "hidden_dims" : [22, 18],
+    "batch_norm" : False,
+    "dropout" : 0.00,
     "input_dropout" : 0.00,
     "error_sampling" : False,
     }
@@ -60,8 +61,11 @@ df, features = lu.load_flux_data(fwhm_fluxes = True,
                                  )
 
 df = preprocessing.filter_low_SNR(df, ["magerr_detection"], config["SNR_min"])
-df = preprocessing.fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
-df = preprocessing.fill_nans(df, features) #Just for safety 
+#df = preprocessing.fill_missing_fluxes(df, lu.get_generic_flux_columns(features), seed = 200)
+#df = preprocessing.fill_nans(df, features) #Just for safety 
+features_required = np.unique(lu.reconstruct_names_from_colors(features_to_use)).tolist()
+df = preprocessing.drop_nans(df, features_required) #Just for safety 
+df = preprocessing.drop_nonpositives(df, features_required)
 df = df.with_columns(lu._get_label_column_expr("multilabel"))
 preprocessing.print_info(df)
 
@@ -105,15 +109,16 @@ model = models_library.AE(
               input_dropout = config["input_dropout"],
               batch_norm = config["batch_norm"]).to(device)
 
-model.set_dropout_p(p = 0.0)
+#model.set_dropout_p(p = 0.0)
 
 
-T_max = 1200
+T_max = 1500
 eta_min = 1e-6
-optimizer = torch.optim.AdamW(model.parameters(), lr = config["LEARNING_RATE"], weight_decay=1e-5)
+
+optimizer = torch.optim.AdamW(model.parameters(), lr = config["LEARNING_RATE"])
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max = T_max, eta_min= eta_min)
 loss_fn = nn.MSELoss()
-earlystopper = training.EarlyStopper(patience = 300)
+earlystopper = training.EarlyStopper(patience = 3000)
 
 history =[]
 for epoch in range(config["NEPOCHS"]):
@@ -166,28 +171,25 @@ for epoch in range(config["NEPOCHS"]):
         training.print_results(epoch, val_loss)
 
     history.append(training.update_history(epoch, train_loss, val_loss))
-    early_stop_flag = earlystopper.check_early_stopping(val_loss=val_loss)
-    need_saving = ((epoch%200 == 0) or (epoch == config["NEPOCHS"]-1) or early_stop_flag)
-    need_saving = need_saving and (not _debug)
     best_loss = earlystopper.check_best_loss(val_loss = val_loss)
+    early_stop_flag = earlystopper.check_early_stopping(val_loss = val_loss)
+
+
+    need_saving = (((epoch > 0) and (epoch % 200 == 0)) or
+                  (epoch == config["NEPOCHS"]-1) or 
+                  best_loss or 
+                  early_stop_flag)
+    need_saving = need_saving and (not _debug)
     
-    if best_loss & (epoch > 80):
+    if need_saving:
         su.save_training_state(model, 
                                history = history, 
-                               filename = filename + "_best",
+                               filename = filename + "_best" if best_loss else filename,
                                save_directory= save_directory,
                                save_directory_plot=save_directory_plot)
-
-    elif need_saving:
-        su.save_training_state(model, 
-                               history = history, 
-                               filename = filename,
-                               save_directory= save_directory,
-                               save_directory_plot=save_directory_plot)
-    #if early_stop_flag:
-    #    print(f"Pre-Training early stop at Epoch: {epoch}", flush = True)
-    #    break
-
+    if early_stop_flag:
+        print(f"Pre-Training early stop at Epoch: {epoch}", flush = True)
+        break
 
 #if not _debug:
 #    model.eval()

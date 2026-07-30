@@ -3,8 +3,8 @@ import torch.nn as nn
 from ml import transform_fluxes
 import numpy as np
 
-from sklearn.linear_model import SGDClassifier
-from sklearn.metrics import recall_score, precision_score 
+from sklearn.linear_model import SGDClassifier, LogisticRegression
+from sklearn.metrics import recall_score, precision_score, f1_score
 
 
 def VAE_train_routine(dataloader, model, loss_fn, optimizer, beta = 1, 
@@ -383,11 +383,15 @@ def SCARF_epoch_embeddings(data,
 
 def AE_epoch_no_errors(dataloader,
                        model,
-                       loss_fn,
+                       loss_fn = None,
                        optimizer = None,
                        device = "cpu",
                        verbose = True,
                        ):
+    
+    if loss_fn is None:
+        loss_fn = nn.MSELoss()
+
     training = optimizer is not None
     epoch_loss = 0.0
     num_batches = len(dataloader)
@@ -551,3 +555,16 @@ def IOB_epoch(dataloader,
 
 
 
+def logistic_classification(train_X, train_y, 
+                            validation_X, validation_y,
+                            seed = 26052013):
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    classifier = make_pipeline(StandardScaler(),
+                               LogisticRegression(max_iter=2000,random_state = seed))
+
+    classifier.fit(train_X, train_y)
+    predictions = classifier.predict(validation_X)
+    return f1_score(validation_y,predictions,
+                    average="macro",zero_division=0)

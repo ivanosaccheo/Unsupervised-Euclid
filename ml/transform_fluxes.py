@@ -31,6 +31,7 @@ def compute_colors(fluxes_array, pairs):
 
 def sample_from_errors(fluxes_array, flux_errors_array, 
                        sample_seed = None,
+                       flux_indexes = None,
                        flux_min = 1e-8,):
     if isinstance(fluxes_array, torch.Tensor):
         generator = None
@@ -39,12 +40,20 @@ def sample_from_errors(fluxes_array, flux_errors_array,
             generator.manual_seed(sample_seed)
 
         sampled_fluxes = torch.normal(mean = fluxes_array, std = flux_errors_array, generator=generator)
-        sampled_fluxes = torch.clamp(sampled_fluxes, min = flux_min)
+        if flux_indexes is None:
+            sampled_fluxes = torch.clamp(sampled_fluxes, min=flux_min)
+        else:
+            sampled_fluxes[:, flux_indexes] = torch.clamp(sampled_fluxes[:, flux_indexes], min=flux_min,)
+
     
     elif isinstance(fluxes_array, np.ndarray):
         rng = np.random.default_rng(sample_seed)
         sampled_fluxes = rng.normal(loc = fluxes_array, scale = flux_errors_array)
-        sampled_fluxes = np.clip(sampled_fluxes, a_min = flux_min)
+        if flux_indexes is None:
+            sampled_fluxes = np.clip(sampled_fluxes, a_min = flux_min, a_max = None)
+        else:
+            sampled_fluxes[:, flux_indexes] = np.clip(sampled_fluxes[:,flux_indexes], a_min = flux_min, a_max = None)
+
     else:
         raise TypeError("fluxes_array must be either a numpy.ndarray or a torch.Tensor")
     
@@ -76,8 +85,9 @@ def transform_data(data : torch.Tensor,
                    ):
     if sample:
         data = sample_from_errors(data, errors,
-                              flux_min=flux_min,
-                              sample_seed = sample_seed)
+                                flux_min=flux_min,
+                                flux_indexes = flux_indexes,
+                                sample_seed = sample_seed)
         
     data = replace_fluxes_with_colors(data, flux_indexes, color_pairs)
     
@@ -86,7 +96,6 @@ def transform_data(data : torch.Tensor,
     return data
 
 
-    
 
 def get_colors_pipeline(features_to_use, data, validation_data = None, as_polars = False):
     """Utility function which given the names of the features return the colors, the flux_indexes and 
