@@ -10,8 +10,19 @@ def get_labeled_embeddings(model, dataloader, device ="cpu"):
     all_labels = []
 
     for data, labels in dataloader:
-        labels = labels.ravel()
-        select = labels >= 0
+        if labels.ndim  == 1:
+            labels = labels.reshape(-1)
+            select = labels >= 0
+
+        elif labels.ndim == 2 and labels.shape[1] == 1:
+            labels = labels[:, 0]
+            select = labels >= 0
+
+        elif labels.ndim == 2:
+            select = (labels >= 0).all(dim=1)
+
+        else:
+            raise ValueError(f"Unsupported label shape: {tuple(labels.shape)}")
 
         if not select.any():
             continue
@@ -38,11 +49,17 @@ def evaluate_linear_probe(model,
     train_X, train_y = get_labeled_embeddings(model, train_dataloader, device = device)
     validation_X, validation_y = get_labeled_embeddings(model, validation_dataloader, device = device)
 
-   
-    return training.logistic_classification(train_X, train_y,
-                                            validation_X, validation_y)
-
-
+    if train_y.ndim == 1:
+        return training.logistic_classification(train_X, train_y,
+                                            validation_X, validation_y, **{"average":"macro"})
+    elif train_y.ndim == 2:
+        f1_scores = []
+        for i in range(train_y.shape[1]):
+            f1_score = training.logistic_classification(train_X, train_y[:,i],
+                                            validation_X, validation_y[:,i], **{"average":"binary", "pos_label": 1})
+            f1_scores.append(f1_score)
+        return float(np.mean(f1_scores)), f1_scores
+        
 
 
 def get_hidden_layers(

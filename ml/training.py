@@ -557,7 +557,9 @@ def IOB_epoch(dataloader,
 
 def logistic_classification(train_X, train_y, 
                             validation_X, validation_y,
-                            seed = 26052013):
+                            seed = 26052013,
+                            **kwargs,
+                             ):
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
@@ -567,4 +569,4 @@ def logistic_classification(train_X, train_y,
     classifier.fit(train_X, train_y)
     predictions = classifier.predict(validation_X)
     return f1_score(validation_y,predictions,
-                    average="macro",zero_division=0)
+                    zero_division=0, **kwargs)

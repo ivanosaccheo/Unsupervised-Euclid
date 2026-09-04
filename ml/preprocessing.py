@@ -292,7 +292,7 @@ def split_train_test(df,
     return train_df, test_df
 
 
-def split_data_errors_labels(df, features_to_use, extra = None):
+def split_data_errors_labels(df, features_to_use, extra = None, label_column = "label"):
     fluxes_1, fluxes_2 = lu.reconstruct_names_from_colors(features_to_use)
     fluxes = lu.get_generic_flux_columns(df.columns)
     fluxes_to_keep = [f for f in fluxes if (f in fluxes_1) or f in fluxes_2]
@@ -305,7 +305,7 @@ def split_data_errors_labels(df, features_to_use, extra = None):
     
     data = df.select(fluxes_to_keep+other_features)
     errors = df.select(err_fluxes_to_keep+err_other_features)
-    labels = df.select(["label"])
+    labels = df.select(label_column)
 
     if extra is not None:
         extra_df = df.select(extra)
@@ -348,14 +348,17 @@ def get_labeled_dataset(X, labels, *args, errors = None):
 
 
 def print_info(df):
-    Nstars = df.filter(pl.col("label") == 0).height
-    Ngal = df.filter(pl.col("label") == 1).height
-    Nqso = df.filter(pl.col("label") == 2).height
     print(f"N sources: {df.height}", flush = True)
-    print(f"N sources matched with DESI: {Nstars + Ngal + Nqso}", flush = True)
-    print(f"N Stars: {Nstars}", flush = True)
-    print(f"N Galaxies: {Ngal}", flush = True)
-    print(f"N QSOs: {Nqso}", flush = True)
+    try:
+        Nstars = df.filter(pl.col("label") == 0).height
+        Ngal = df.filter(pl.col("label") == 1).height
+        Nqso = df.filter(pl.col("label") == 2).height
+        print(f"N sources matched with DESI: {Nstars + Ngal + Nqso}", flush = True)
+        print(f"N Stars: {Nstars}", flush = True)
+        print(f"N Galaxies: {Ngal}", flush = True)
+        print(f"N QSOs: {Nqso}", flush = True)
+    except pl.exceptions.ColumnNotFoundError:
+        pass
 
 
 def clean_data(df, config, verbose = True):

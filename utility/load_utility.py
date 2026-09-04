@@ -129,7 +129,9 @@ def _get_label_column_expr(classifier_type, pstar_min  = 0.9, pstar_max = 0.1, l
 
     if classifier_type in ["GALAXY", "STAR", "QSO"]:
         expression = (pl.when(pl.col("SPECTYPE_desi") == classifier_type).then(1)
-                            .otherwise(0).alias("label"))
+                      .when(pl.col("SPECTYPE_desi").is_in(["GALAXY", "STAR", "QSO"]))
+                      .then(0)
+                      .otherwise(-1).alias(label_name))
     elif classifier_type == "multilabel":
         
         expression = (pl.when(pl.col("SPECTYPE_desi") == "STAR").then(0)
