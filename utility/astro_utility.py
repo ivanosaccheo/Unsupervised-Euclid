@@ -1,5 +1,9 @@
 import numpy as np
 from collections import defaultdict, deque
+from dust_extinction.parameter_averages import G23
+from astropy.modeling.physical_models import BlackBody
+from scipy.integrate import trapezoid
+import astropy.units as u
 
 def flux_to_mag(flux):
     return -2.5 * np.log10(flux) + 23.9
@@ -97,3 +101,64 @@ def get_bands_connected_to_anchor(zipped_bands, anchor_band):
                 visited.add(band)
                 queue.append(band)
     return visited 
+
+
+
+def get_mw_extinction(wavelength, transmission, ebv,
+                      temperature=10000, Rv=3.1):
+    """
+    Compute broadband Milky Way extinction in magnitudes.
+
+    Parameters
+    ----------
+    wavelength : array-like
+        Filter wavelengths in Angstrom.
+    transmission : array-like
+        Filter transmission curve.
+    ebv : float or array-like
+        Milky Way E(B-V).
+    temperature : float
+        Blackbody temperature in Kelvin.
+    Rv : float
+        Total-to-selective extinction ratio.
+
+    Returns
+    -------
+    A_filter : float or ndarray
+        Broadband extinction in magnitudes.
+    """
+
+    wavelength = np.asarray(wavelength, dtype=float)
+    transmission = np.asarray(transmission, dtype=float)
+    ebv = np.asarray(ebv, dtype=float)
+
+    idx = np.argsort(wavelength)
+    wavelength = wavelength[idx]
+    transmission = transmission[idx]
+
+    wave = wavelength * u.AA
+
+    bb = BlackBody(temperature=temperature * u.K)
+
+    flux = bb(wave).to(
+        u.erg / (u.s * u.cm**2 * u.AA * u.sr),
+        equivalencies=u.spectral_density(wave)).value
+
+
+    ext = G23(Rv=Rv)
+
+    A_lambda = Rv * ebv[..., None] * ext(wave)
+
+    attenuation = 10**(-0.4 * A_lambda)
+
+    weights = flux * transmission * wavelength
+
+    # Integrated intrinsic flux
+    f_intrinsic = trapezoid(weights, wavelength)
+
+    # Integrated extincted flux
+    f_extincted = trapezoid(weights * attenuation,wavelength,axis=-1)
+
+    A_filter = -2.5 * np.log10(f_extincted / f_intrinsic)
+
+    return A_filter

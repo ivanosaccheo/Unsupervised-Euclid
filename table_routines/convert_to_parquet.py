@@ -7,8 +7,8 @@ from astropy.io import fits
 
 from table_routines import load_teresa_tables as ltt
 
-main_directory = "/scratch/extra/ELSA/ivano.saccheo2/DR1/EDFN_teresa_morphology"
-save_directory = os.path.join("/scratch/extra/ELSA/ivano.saccheo2/DR1", "EDFN_teresa_morphology_parquet")
+main_directory = "/scratch/extra/ELSA/ivano.saccheo2/DR1/EDFS_teresa"
+save_directory = os.path.join("/scratch/extra/ELSA/ivano.saccheo2/DR1", "EDFS_teresa_parquet")
 os.makedirs(save_directory, exist_ok=True)
 
 names = os.listdir(main_directory)

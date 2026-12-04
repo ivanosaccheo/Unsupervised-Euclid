@@ -1,6 +1,7 @@
 import torch.nn as nn
 import torch
 from torch.distributions.uniform import Uniform
+import numpy as np 
 
 
 class BaseDense(nn.Module):
@@ -403,6 +404,44 @@ class IOB(AE):
         x_hat_all = torch.stack(reconstructions, dim = 0)
 
         return x_hat_all
-        
 
-                 
+
+class conditionedflowMLP(nn.Module):
+    def __init__(self, Ndim, Ndim_condition, Nhidden = 2, ):
+        super().__init__()
+        input_layer = [nn.Linear(Ndim + 1 + Ndim_condition, 64),
+                       nn.SiLU()]
+        hidden_layers = []
+        for i in range(Nhidden):
+            hidden_layers.extend([nn.Linear(64, 64),nn.SiLU()])
+        hidden_layers.append( nn.Linear(64, Ndim))
+        self.net= nn.Sequential(*input_layer, *hidden_layers)
+    def forward(self, x, t, condition):
+        input_data = torch.cat([x,t, condition], dim =1)
+        return self.net(input_data)
+    
+    @torch.inference_mode()
+    def euler_integrate(self, x, condition, nsteps=100, return_trajectory=False):
+        device = next(self.parameters()).device
+        x = torch.as_tensor(x, dtype=torch.float32, device=device)
+        condition = torch.as_tensor(condition, dtype=torch.float32, device=device)
+    
+        self.eval()
+        xi = x.clone()
+        dt = 1 / nsteps
+    
+        if return_trajectory:
+            pos = []
+    
+        for i in range(nsteps):
+            t = torch.full((len(x), 1), i/nsteps, device=device)
+            v = self(xi, t, condition)
+            xi = xi + v * dt
+    
+            if return_trajectory:
+                pos.append(xi)
+
+        result = torch.stack(pos, dim=0) if return_trajectory else xi
+        return result.detach().cpu().numpy()
+        
+            

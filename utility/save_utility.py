@@ -52,3 +52,12 @@ def get_optuna_storage(database_name = "optuna.db" ):
     return storage
 
     
+
+def get_saved_models_directory(subdir = None):
+     path = "/scratch/extra/ELSA/ivano.saccheo2/saved_models"
+     if subdir is None:
+         return path
+     else:
+         return os.path.join(path, subdir)
+
+    
