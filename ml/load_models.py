@@ -68,7 +68,7 @@ def load_model(config,
                                 batch_norm = config["batch_norm"])
     model = model.to(device)
     if load_params:
-        state_dict = torch.load(os.path.join(save_directory,model_filename + ".pt"), map_location=device)
+        state_dict = torch.load(os.path.join(save_directory,model_filename + ".pt"), map_location=device, weights_only = True)
         model.load_state_dict(state_dict)
     
     return model

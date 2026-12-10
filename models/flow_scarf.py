@@ -15,25 +15,28 @@ import argparse
 
 
 parser = argparse.ArgumentParser()
+parser.add_argument("filename", type=str)
 parser.add_argument("--debug", action="store_true", help="Enable debug mode")
+parser.add_argument("--fwhm", type=int, default=4)
 args = parser.parse_args()
 
+
+
+
 debug = args.debug
-
-
-filename = "flow_scarf_ebv"
-
+filename = args.filename
+fwhm = args.fwhm
 
 config = {
-    "SNR_min" : 10,
-    "FILL_NAN_VALUES" : True,
+    "SNR_MIN" : 20,
+    "FWHM" : fwhm,
     "LEARNING_RATE" : 0.01,
     "SPLIT_SEED" : 26052013,
-    "FORCE_LABEL" : False, 
     "TEST_SIZE" : 0.3,
     "SCALER" : "RobustScaler_torch",
     "NEPOCHS" : 2000,
     "BATCH_SIZE" : 1024,
+    "error_sampling" : False,
     "input_dim" : 10,
     "encoder_output_dim": 8,
     "pre_train_head_output_dim" : 8,
@@ -46,7 +49,6 @@ config = {
     "input_dropout" : 0.00,
     "corruption_rate" :  0.2,
     "loss_temperature" :  0.6,
-    "error_sampling" : False,
     }
 if debug:
     config["NEPOCHS"] = 2
@@ -54,18 +56,30 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 save_directory = su.get_saved_models_directory(subdir = "scarf")
 save_directory_plot = su.get_saved_models_directory(subdir = "scarf/plot")
+save_directory_config = su.get_saved_models_directory(subdir = "scarf/config")
+
 os.makedirs(save_directory, exist_ok = True)
 os.makedirs(save_directory_plot, exist_ok = True)
+os.makedirs(save_directory_config, exist_ok = True)
 
-nord = lu.load_flux_data("nord", collect = False, vis_snr_min = config["SNR_min"], debug=debug)
-fornax = lu.load_flux_data("fornax", collect = False, vis_snr_min = config["SNR_min"], debug=debug)
-sud = lu.load_flux_data("sud", collect = False, vis_snr_min = config["SNR_min"], debug=debug)
+nord = lu.load_flux_data("nord", collect = False, vis_snr_min = 0, debug=debug, fwhm = (fwhm,))
+fornax = lu.load_flux_data("fornax", collect = False, vis_snr_min = 0, debug=debug, fwhm = (fwhm,) )
+sud = lu.load_flux_data("sud", collect = False, vis_snr_min = 0, debug=debug, fwhm = (fwhm,))
 
-fornax = lu.compute_colors(fornax, "fornax")
-nord  = lu.compute_colors(nord, "nord")
-sud = lu.compute_colors(sud, "sud")
+fornax = fornax.filter(lu._get_snr_boolean_expressions(1, "fornax", fwhm = fwhm) 
+                       + lu._get_snr_boolean_expressions(config["SNR_MIN"], "fornax", fwhm = fwhm, bands =["vis"]))
+nord = nord.filter(lu._get_snr_boolean_expressions(1, "nord", fwhm = fwhm) 
+                    + lu._get_snr_boolean_expressions(config["SNR_MIN"], "nord", fwhm = fwhm, bands =["vis"]))
+sud = sud.filter(lu._get_snr_boolean_expressions(1, "sud", fwhm = fwhm) 
+                   + lu._get_snr_boolean_expressions(config["SNR_MIN"], "sud", fwhm = fwhm, bands = ["vis"]))
 
-color_columns = [i for i in nord.collect_schema().names() if "_4fwhm" in i and "err_" not in i ]
+
+fornax = lu.compute_colors(fornax, "fornax", fwhm = (fwhm,))
+nord  = lu.compute_colors(nord, "nord",  fwhm = (fwhm,))
+sud = lu.compute_colors(sud, "sud",  fwhm = (fwhm,))
+
+color_columns = [i for i in nord.collect_schema().names() if f"_{fwhm}fwhm" in i and "err_" not in i ]
+
 
 nord = preprocessing.drop_nans(nord, color_columns)
 fornax = preprocessing.drop_nans(fornax, color_columns)
@@ -84,13 +98,12 @@ scaler_directory = "/scratch/extra/ELSA/ivano.saccheo2/various/flow"
 flow_model_name = 'flow_model_hsc_mixed_colors_best.pt'
 keep = [i for i in color_columns if "err_" not in i]
 keep.append("GAL_EBV")
-condition_cols = ['y-j_4fwhm', 'j-h_4fwhm', 'GAL_EBV']
+condition_cols = [f'y-j_{fwhm}fwhm', f'j-h_{fwhm}fwhm', 'GAL_EBV']
 data_cols = [i for  i in keep if i not in condition_cols]
 
 
 nord_condition = nord.select(condition_cols)
 nord_data = nord.select(data_cols)
-
 
 flowmodel  = models_library.conditionedflowMLP(8, 3, Nhidden = 4)
 flowmodel.load_state_dict(torch.load(os.path.join(flow_model_directory, flow_model_name),
@@ -117,14 +130,14 @@ color_corrections = lu.get_color_mw_ebv_corrections(df["GAL_EBV"].to_numpy())
 df = df.with_columns([pl.col(col) - pl.Series(color_corrections[:, i]) for i, col in enumerate(color_columns)])
 
 
-train, validation = preprocessing.split_train_test(df, test_size = 0.3)
+train, validation = preprocessing.split_train_test(df, test_size = config["TEST_SIZE"], split_seed = config["SPLIT_SEED"])
 train_colors, train_labels = train.select(color_columns), train.select(["label"])
 validation_colors, validation_labels = validation.select(color_columns), validation.select(["label"])
 
 
 scaler, train_colors, validation_colors = preprocessing.scale_data(torch.as_tensor(train_colors.to_numpy(), dtype =torch.float32), 
                                                               torch.as_tensor(validation_colors.to_numpy(), dtype =torch.float32),
-                                                              scaler = "RobustScaler_torch",
+                                                              scaler = config["SCALER"],
                                                               return_scaler=True)
 min_values = train_colors.min(dim=0).values
 max_values = train_colors.max(dim=0).values
@@ -223,3 +236,5 @@ for epoch in range(config["NEPOCHS"]):
     if early_stop_flag:
         print(f"Pre-Training early stop at Epoch: {epoch}", flush = True)
         break
+
+su.save_config(config, filename + ".json", directory = save_directory_config)

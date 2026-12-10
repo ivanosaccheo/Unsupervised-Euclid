@@ -160,6 +160,17 @@ def get_color_mw_ebv_corrections(mw_ext_values,
     return correction_total
 
 
+
+def _get_snr_boolean_expressions(snr_min, field, fwhm, bands = ("g", "r", "i", "z", "vis", "y", "j", "h") ):
+    if isinstance(bands, str):
+        bands = [bands]
+    columns_names = _get_flux_columns_names(field, fwhm,  bands = bands)
+    expressions = []
+    for col_name in columns_names:
+        expressions.append((pl.col(col_name) /pl.col(col_name.replace("FLUX_", "FLUXERR_")) > snr_min))
+    return expressions
+    
+
 def load_schema(field):
     maindir = "/scratch/extra/ELSA/ivano.saccheo2/DR1"
     if field in ["north", "nord"]:
