@@ -135,6 +135,9 @@ class AE(nn.Module):
             self.train()
         return encoded
 
+\
+
+
     
 class SCARF(nn.Module):
     """
@@ -144,19 +147,18 @@ class SCARF(nn.Module):
     
     def __init__(self, 
                  input_dim : int, 
-                 features_low : float,
-                 features_high : float,
                  encoder_output_dim : int,
                  pre_train_head_output_dim : int,
                  class_head_output_dim : int,
                  encoder_hidden_dims : list,
                  pre_train_head_hidden_dims : list,
                  class_head_hidden_dims : list,
+                 reference_data = None,
                  corruption_rate : float = 0.6,
                  dropout : float = 0.0,
                  input_dropout : float = 0.0,
                  batch_norm = True,
-                 activation_func = nn.LeakyReLU
+                 activation_func = nn.SiLU
                 ):
         
         super().__init__()
@@ -185,19 +187,24 @@ class SCARF(nn.Module):
                                              batch_norm=batch_norm
                                              )
         
-        self.register_buffer("features_low",
-                        torch.as_tensor(features_low, dtype=torch.float32))
-
-        self.register_buffer("features_high",
-                        torch.as_tensor(features_high, dtype=torch.float32))
-
+        self.register_buffer("reference_data", 
+                             torch.as_tensor(reference_data, dtype = torch.float32) if reference_data is not None else None
+                             persistent = False)
+                                
         self.corruption_rate = corruption_rate
     
 
     def corrupt(self, x):
+        n, d = x.shape
+        reference = self.reference_data
+
+        if reference is None:
+            reference = x
+
         corruption_mask = torch.rand_like(x) < self.corruption_rate
-        u = torch.rand_like(x)
-        x_random = self.features_low + u * (self.features_high - self.features_low)
+        random_rows = torch.randint(0, reference.shape[0], (n, d), device=x.device)
+        columns = torch.arange(d, device=x.device)
+        x_random = reference[random_rows, columns]
         x_corrupted = torch.where(corruption_mask, x_random, x)
 
         return x_corrupted

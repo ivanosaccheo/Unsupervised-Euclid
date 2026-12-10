@@ -44,6 +44,7 @@ config = {
     "encoder_hidden_dims" : [8, 8, 8],
     "pre_train_head_hidden_dims" : [8],
     "class_head_hidden_dims" : [8, 8, 8],
+    "reference_data_size" : 100_000,
     "batch_norm" : True,
     "dropout" : 0.04,
     "input_dropout" : 0.00,
@@ -139,8 +140,10 @@ scaler, train_colors, validation_colors = preprocessing.scale_data(torch.as_tens
                                                               torch.as_tensor(validation_colors.to_numpy(), dtype =torch.float32),
                                                               scaler = config["SCALER"],
                                                               return_scaler=True)
-min_values = train_colors.min(dim=0).values
-max_values = train_colors.max(dim=0).values
+
+
+
+
 
 train_dataset = datasets.AstroDataset(train_colors, train_labels, X_errors = None)
 validation_dataset = datasets.AstroDataset(validation_colors, validation_labels, X_errors = None)
@@ -148,10 +151,15 @@ validation_dataset = datasets.AstroDataset(validation_colors, validation_labels,
 train_dataloader = DataLoader(train_dataset, batch_size= config["BATCH_SIZE"], shuffle = True, pin_memory=True)
 validation_dataloader = DataLoader(validation_dataset, batch_size = config["BATCH_SIZE"], pin_memory = True, shuffle = False)
 
+
+generator = torch.Generator(device=train_colors.device)
+generator.manual_seed(config["SPLIT_SEED"])
+reference_data_indices = torch.randperm(len(train_colors),generator=generator,device=train_colors.device)[:config["reference_data_size"]]
+reference_data =
+
+
 model = models_library.SCARF(
               input_dim = config["input_dim"],
-              features_low = min_values,
-              features_high = max_values,
               encoder_output_dim =  config["encoder_output_dim"],
               pre_train_head_output_dim = config["pre_train_head_output_dim"],
               class_head_output_dim = config["class_head_output_dim"],
@@ -159,6 +167,7 @@ model = models_library.SCARF(
               pre_train_head_hidden_dims =  config["pre_train_head_hidden_dims"],
               class_head_hidden_dims = config["class_head_hidden_dims"],
               corruption_rate = config["corruption_rate"],
+              reference_data = reference_data, 
               dropout = config["dropout"],
               input_dropout = config["input_dropout"],
               batch_norm = config["batch_norm"]).to(device)

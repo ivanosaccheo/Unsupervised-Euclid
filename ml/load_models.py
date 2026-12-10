@@ -28,8 +28,6 @@ def load_model(config,
 
         model = models_library.SCARF(
               input_dim = config["input_dim"],
-              features_low = min_values,
-              features_high = max_values,
               encoder_output_dim =  config["encoder_output_dim"],
               pre_train_head_output_dim = config["pre_train_head_output_dim"],
               class_head_output_dim = config["class_head_output_dim"],
